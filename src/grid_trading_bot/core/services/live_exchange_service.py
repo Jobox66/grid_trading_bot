@@ -4,9 +4,21 @@ import logging
 import os
 from typing import Any
 
-from ccxt.base.errors import BaseError, ExchangeError, NetworkError, OrderNotFound
-import ccxt.pro as ccxtpro
+try:
+    from ccxt.base.errors import BaseError, ExchangeError, NetworkError, OrderNotFound
+    import ccxt.pro as ccxtpro
+except ImportError:
+    ccxtpro = None
+    class BaseError(Exception): pass
+    class ExchangeError(BaseError): pass
+    class NetworkError(BaseError): pass
+    class OrderNotFound(BaseError): pass
 import pandas as pd
+
+try:
+    import MetaTrader5 as mt5
+except ImportError:
+    mt5 = None
 
 from grid_trading_bot.config.config_manager import ConfigManager
 
@@ -29,8 +41,16 @@ class LiveExchangeService(ExchangeInterface):
         self.is_paper_trading_activated = is_paper_trading_activated
         self.logger = logging.getLogger(self.__class__.__name__)
         self.exchange_name = self.config_manager.get_exchange_name()
-        self.api_key = self._get_env_variable("EXCHANGE_API_KEY")
-        self.secret_key = self._get_env_variable("EXCHANGE_SECRET_KEY")
+        
+        # Load credentials based on exchange
+        if self.exchange_name == "exness":
+            self.credentials = self.config_manager.get_exness_credentials()
+            self.api_key = None
+            self.secret_key = None
+        else:
+            self.api_key = self._get_env_variable("EXCHANGE_API_KEY")
+            self.secret_key = self._get_env_variable("EXCHANGE_SECRET_KEY")
+            
         self.exchange = self._initialize_exchange()
         self.connection_active = False
 
@@ -43,6 +63,27 @@ class LiveExchangeService(ExchangeInterface):
         return value.strip()
 
     def _initialize_exchange(self) -> Any:
+        # Exness / MT5 Initialization
+        if self.exchange_name == "exness":
+            if mt5 is None:
+                raise UnsupportedExchangeError("MetaTrader5 package is not installed. Please install it using 'pip install MetaTrader5'.")
+            
+            # Initialize MT5
+            if not mt5.initialize(
+                login=self.credentials["login"],
+                password=self.credentials["password"],
+                server=self.credentials["server"]
+            ):
+                error_code = mt5.last_error()
+                raise NetworkError(f"Failed to initialize MT5 for Exness. Error code: {error_code}")
+            
+            self.logger.info(f"Connected to Exness via MT5 Server: {self.credentials['server']}")
+            return mt5
+
+        # CCXT WebSocket Initialization
+        if ccxtpro is None:
+             raise UnsupportedExchangeError("CCXT is not available. Please ensure your environment supports it.")
+
         try:
             exchange = getattr(ccxtpro, self.exchange_name)(
                 {
@@ -80,6 +121,38 @@ class LiveExchangeService(ExchangeInterface):
         self.connection_active = True
         retry_count = 0
 
+        # MT5 Polling Strategy
+        if self.exchange_name == "exness":
+            self.logger.info(f"Starting MT5 polling for {pair}")
+            while self.connection_active:
+                try:
+                    # MT5 is synchronous, running in thread to avoid blocking loop
+                    tick = await asyncio.to_thread(mt5.symbol_info_tick, pair)
+                    
+                    if tick is None:
+                        # self.logger.warning(f"MT5: No tick data for {pair}")
+                        await asyncio.sleep(update_interval)
+                        continue
+
+                    current_price = tick.last
+                    
+                    if not self.connection_active:
+                        break
+
+                    if asyncio.iscoroutinefunction(on_ticker_update):
+                        await on_ticker_update(current_price)
+                    else:
+                        on_ticker_update(current_price)
+
+                    await asyncio.sleep(update_interval)
+                    retry_count = 0
+
+                except Exception as e:
+                    self.logger.error(f"MT5 polling error: {e}")
+                    await asyncio.sleep(5)
+            return
+
+        # CCXT WebSocket Strategy
         while self.connection_active:
             try:
                 ticker = await self.exchange.watch_ticker(pair)
@@ -118,7 +191,7 @@ class LiveExchangeService(ExchangeInterface):
                 await asyncio.sleep(5)
 
             finally:
-                if not self.connection_active:
+                if not self.connection_active and self.exchange_name != "exness":
                     try:
                         self.logger.info("Connection to Websocket no longer active.")
                         await self.exchange.close()
@@ -136,9 +209,27 @@ class LiveExchangeService(ExchangeInterface):
 
     async def close_connection(self) -> None:
         self.connection_active = False
-        self.logger.info("Closing WebSocket connection...")
+        self.logger.info("Closing connection...")
+        if self.exchange_name == "exness" and mt5:
+            mt5.shutdown()
 
     async def get_balance(self) -> dict[str, Any]:
+        if self.exchange_name == "exness":
+            account_info = await asyncio.to_thread(mt5.account_info)
+            if account_info is None:
+                raise DataFetchError(f"MT5 Balance Error: {mt5.last_error()}")
+            
+            # Construct a CCXT-like balance structure
+            # USD assumed for total/free if equity/balance are used
+            return {
+                "free": {"USD": account_info.margin_free},
+                "total": {"USD": account_info.balance},
+                "used": {"USD": account_info.margin},
+                "timestamp": None,
+                "datetime": None,
+                "info": account_info._asdict()
+            }
+
         try:
             balance = await self.exchange.fetch_balance()
             return balance
@@ -147,6 +238,12 @@ class LiveExchangeService(ExchangeInterface):
             raise DataFetchError(f"Error fetching balance: {e!s}") from e
 
     async def get_current_price(self, pair: str) -> float:
+        if self.exchange_name == "exness":
+            tick = await asyncio.to_thread(mt5.symbol_info_tick, pair)
+            if tick is None:
+                raise DataFetchError(f"MT5 Price Error: {mt5.last_error()}")
+            return tick.last
+
         try:
             ticker = await self.exchange.fetch_ticker(pair)
             return ticker["last"]
@@ -162,6 +259,45 @@ class LiveExchangeService(ExchangeInterface):
         amount: float,
         price: float | None = None,
     ) -> dict[str, str | float]:
+        if self.exchange_name == "exness":
+             # Basic mapping for Market/Limit orders
+             action = mt5.TRADE_ACTION_DEAL
+             type_order = mt5.ORDER_TYPE_BUY if order_side == 'buy' else mt5.ORDER_TYPE_SELL
+             
+             if order_type == 'limit':
+                 action = mt5.TRADE_ACTION_PENDING
+                 type_order = mt5.ORDER_TYPE_BUY_LIMIT if order_side == 'buy' else mt5.ORDER_TYPE_SELL_LIMIT
+                 
+             current_tick = mt5.symbol_info_tick(pair)
+             filling_mode = mt5.ORDER_FILLING_IOC # May need adjustment based on broker
+             
+             request = {
+                "action": action,
+                "symbol": pair,
+                "volume": amount,
+                "type": type_order,
+                "price": price if price else (current_tick.ask if order_side == 'buy' else current_tick.bid),
+                "deviation": 20,
+                "magic": 234000,
+                "comment": "grid_bot",
+                "type_time": mt5.ORDER_TIME_GTC,
+                "type_filling": filling_mode, 
+            }
+             
+             result = await asyncio.to_thread(mt5.order_send, request)
+             
+             if result.retcode != mt5.TRADE_RETCODE_DONE:
+                 raise DataFetchError(f"MT5 Order Failed: {result.comment} ({result.retcode})")
+             
+             return {
+                 "id": str(result.order),
+                 "symbol": pair,
+                 "status": "open",
+                 "amount": result.volume,
+                 "price": result.price,
+                 "info": result._asdict()
+             }
+
         try:
             order = await self.exchange.create_order(pair, order_type, order_side, amount, price)
             return order
@@ -180,6 +316,12 @@ class LiveExchangeService(ExchangeInterface):
         order_id: str,
         pair: str,
     ) -> dict[str, str | float]:
+        if self.exchange_name == "exness":
+            # MT5 doesn't have a direct 'fetch_order' by ID for historical/open mixed easily without history selection
+            # Simplifying: assume we want to check history or active orders
+            # This is complex in MT5. Returning a dummy or basic status.
+            return {"id": order_id, "status": "unknown", "info": "Not implemented for MT5"}
+
         try:
             return await self.exchange.fetch_order(order_id, pair)
 
@@ -197,6 +339,17 @@ class LiveExchangeService(ExchangeInterface):
         order_id: str,
         pair: str,
     ) -> dict:
+        if self.exchange_name == "exness":
+            # Just attempt to remove/close
+             request = {
+                "action": mt5.TRADE_ACTION_REMOVE,
+                "order": int(order_id),
+            }
+             result = await asyncio.to_thread(mt5.order_send, request)
+             if result.retcode != mt5.TRADE_RETCODE_DONE:
+                 raise OrderCancellationError(f"MT5 Cancel Failed: {result.comment}")
+             return {"id": order_id, "status": "canceled"}
+
         try:
             self.logger.info(f"Attempting to cancel order {order_id} for pair {pair}")
             cancellation_result = await self.exchange.cancel_order(order_id, pair)
@@ -223,6 +376,13 @@ class LiveExchangeService(ExchangeInterface):
             raise OrderCancellationError(f"Unexpected error while canceling order {order_id}: {e!s}") from e
 
     async def get_exchange_status(self) -> dict:
+        if self.exchange_name == "exness":
+             terminal_info = mt5.terminal_info()
+             return {
+                 "status": "ok" if terminal_info.connected else "disconnected",
+                 "info": terminal_info._asdict() if terminal_info else {}
+             }
+
         try:
             status = await self.exchange.fetch_status()
             return {

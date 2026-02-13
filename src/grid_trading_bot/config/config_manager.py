@@ -41,6 +41,13 @@ class ConfigManager:
         exchange = self.get_exchange()
         return exchange.get("name", None)
 
+    def get_exness_credentials(self):
+        return {
+            "login": int(os.getenv("EXNESS_LOGIN", 0)),
+            "password": os.getenv("EXNESS_PASSWORD"),
+            "server": os.getenv("EXNESS_SERVER"),
+        }
+
     def get_trading_fee(self):
         exchange = self.get_exchange()
         return exchange.get("trading_fee", 0)
