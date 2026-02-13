@@ -135,6 +135,9 @@ class LiveExchangeService(ExchangeInterface):
                         continue
 
                     current_price = tick.last
+                    if current_price == 0.0 and (tick.bid > 0 or tick.ask > 0):
+                        self.logger.debug(f"MT5 Last price is 0. Using Bid/Ask average: {(tick.bid + tick.ask) / 2}")
+                        current_price = (tick.bid + tick.ask) / 2
                     
                     if not self.connection_active:
                         break
@@ -258,25 +261,34 @@ class LiveExchangeService(ExchangeInterface):
         order_side: str,
         amount: float,
         price: float | None = None,
+        stop_loss: float | None = None,
+        take_profit: float | None = None,
     ) -> dict[str, str | float]:
         if self.exchange_name == "exness":
-             # Basic mapping for Market/Limit orders
-             action = mt5.TRADE_ACTION_DEAL
-             type_order = mt5.ORDER_TYPE_BUY if order_side == 'buy' else mt5.ORDER_TYPE_SELL
+            # Basic mapping for Market/Limit orders
+            action = mt5.TRADE_ACTION_DEAL
+            type_order = mt5.ORDER_TYPE_BUY if order_side == 'buy' else mt5.ORDER_TYPE_SELL
              
-             if order_type == 'limit':
-                 action = mt5.TRADE_ACTION_PENDING
-                 type_order = mt5.ORDER_TYPE_BUY_LIMIT if order_side == 'buy' else mt5.ORDER_TYPE_SELL_LIMIT
+            if order_type == 'limit':
+                action = mt5.TRADE_ACTION_PENDING
+                type_order = mt5.ORDER_TYPE_BUY_LIMIT if order_side == 'buy' else mt5.ORDER_TYPE_SELL_LIMIT
                  
-             current_tick = mt5.symbol_info_tick(pair)
-             filling_mode = mt5.ORDER_FILLING_IOC # May need adjustment based on broker
+            current_tick = mt5.symbol_info_tick(pair)
+            filling_mode = mt5.ORDER_FILLING_IOC # May need adjustment based on broker
              
-             request = {
+            # Round volume to 2 decimal places (down) to match Exness 0.01 step
+            import math
+            amount = math.floor(amount * 100) / 100
+            self.logger.info(f"Rounded amount for Exness: {amount}")
+             
+            request = {
                 "action": action,
                 "symbol": pair,
                 "volume": amount,
                 "type": type_order,
                 "price": price if price else (current_tick.ask if order_side == 'buy' else current_tick.bid),
+                "sl": stop_loss if stop_loss else 0.0,
+                "tp": take_profit if take_profit else 0.0,
                 "deviation": 20,
                 "magic": 234000,
                 "comment": "grid_bot",
@@ -284,19 +296,32 @@ class LiveExchangeService(ExchangeInterface):
                 "type_filling": filling_mode, 
             }
              
-             result = await asyncio.to_thread(mt5.order_send, request)
-             
-             if result.retcode != mt5.TRADE_RETCODE_DONE:
-                 raise DataFetchError(f"MT5 Order Failed: {result.comment} ({result.retcode})")
-             
-             return {
-                 "id": str(result.order),
-                 "symbol": pair,
-                 "status": "open",
-                 "amount": result.volume,
-                 "price": result.price,
-                 "info": result._asdict()
-             }
+            self.logger.info(f"Sending MT5 Order Request: {request}")
+            result = await asyncio.to_thread(mt5.order_send, request)
+
+            if result is None:
+                raise DataFetchError("MT5 order_send returned None. Check connection or request parameters.")
+
+            if result.retcode != mt5.TRADE_RETCODE_DONE:
+                raise DataFetchError(f"MT5 Order Failed: {result.comment} ({result.retcode})")
+
+            # Determine status and filled amount based on order type
+            is_market = (order_type != "limit")
+            status = "closed" if is_market else "open"
+            filled = result.volume if is_market else 0.0
+
+            return {
+                "id": str(result.order),
+                "symbol": pair,
+                "status": status,
+                "type": order_type,
+                "side": order_side,
+                "amount": result.volume,
+                "filled": filled,
+                "remaining": 0.0 if is_market else result.volume,
+                "price": result.price,
+                "info": result._asdict()
+            }
 
         try:
             order = await self.exchange.create_order(pair, order_type, order_side, amount, price)
@@ -317,10 +342,57 @@ class LiveExchangeService(ExchangeInterface):
         pair: str,
     ) -> dict[str, str | float]:
         if self.exchange_name == "exness":
-            # MT5 doesn't have a direct 'fetch_order' by ID for historical/open mixed easily without history selection
-            # Simplifying: assume we want to check history or active orders
-            # This is complex in MT5. Returning a dummy or basic status.
-            return {"id": order_id, "status": "unknown", "info": "Not implemented for MT5"}
+            ticket = int(order_id)
+            
+            # Check Open Orders first
+            orders = await asyncio.to_thread(mt5.orders_get, ticket=ticket)
+            if orders:
+                order = orders[0]
+                status = "open"
+            else:
+                # Check History Orders
+                history = await asyncio.to_thread(mt5.history_orders_get, ticket=ticket)
+                if history:
+                    order = history[0]
+                    # Map state to status
+                    if order.state == mt5.ORDER_STATE_FILLED:
+                        status = "closed"
+                    elif order.state in (mt5.ORDER_STATE_CANCELED, mt5.ORDER_STATE_EXPIRED):
+                        status = "canceled"
+                    else:
+                        status = "open"
+                else:
+                     raise DataFetchError(f"Order {order_id} not found in open or history.")
+
+            # Map Type and Side
+            # MT5 Order Types:
+            # 0: BUY, 1: SELL
+            # 2: BUY_LIMIT, 3: SELL_LIMIT
+            # 4: BUY_STOP, 5: SELL_STOP ...
+            
+            mt5_type = order.type
+            if mt5_type in (mt5.ORDER_TYPE_BUY, mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_BUY_STOP):
+                side = "buy"
+            else:
+                side = "sell"
+                
+            if mt5_type in (mt5.ORDER_TYPE_BUY, mt5.ORDER_TYPE_SELL):
+                order_type_str = "market"
+            else:
+                order_type_str = "limit"
+
+            return {
+                "id": str(order.ticket),
+                "symbol": pair,
+                "status": status,
+                "type": order_type_str,
+                "side": side,
+                "amount": order.volume_initial,
+                "filled": order.volume_initial - order.volume_current if status == "open" else order.volume_initial,
+                "remaining": order.volume_current if status == "open" else 0.0,
+                "price": order.price_open,
+                "info": order._asdict()
+            }
 
         try:
             return await self.exchange.fetch_order(order_id, pair)

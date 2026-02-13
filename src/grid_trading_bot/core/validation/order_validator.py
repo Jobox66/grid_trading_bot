@@ -16,6 +16,10 @@ class OrderValidator:
         """
         self.tolerance = tolerance
         self.threshold_ratio = threshold_ratio
+        self.allow_short_selling = False  # Default to False for Spot
+
+    def set_allow_short_selling(self, allow: bool):
+        self.allow_short_selling = allow
 
     def adjust_and_validate_buy_quantity(self, balance: float, order_quantity: float, price: float) -> float:
         """
@@ -69,13 +73,18 @@ class OrderValidator:
             InsufficientCryptoBalanceError: If the crypto balance is insufficient to place any valid order.
             InvalidOrderQuantityError: If the adjusted quantity is invalid.
         """
-        if crypto_balance < order_quantity * self.threshold_ratio:
-            raise InsufficientCryptoBalanceError(
-                f"Crypto balance {crypto_balance:.6f} is far below the required quantity {order_quantity:.6f} "
-                f"(threshold ratio: {self.threshold_ratio}).",
-            )
+        if not self.allow_short_selling:
+            if crypto_balance < order_quantity * self.threshold_ratio:
+                raise InsufficientCryptoBalanceError(
+                    f"Crypto balance {crypto_balance:.6f} is far below the required quantity {order_quantity:.6f} "
+                    f"(threshold ratio: {self.threshold_ratio}).",
+                )
 
-        adjusted_quantity = min(order_quantity, crypto_balance - self.tolerance)
+        if self.allow_short_selling:
+             # In short selling mode, we don't cap by crypto balance
+             adjusted_quantity = order_quantity
+        else:
+             adjusted_quantity = min(order_quantity, crypto_balance - self.tolerance)
         self._validate_quantity(adjusted_quantity, is_buy=False)
         return adjusted_quantity
 

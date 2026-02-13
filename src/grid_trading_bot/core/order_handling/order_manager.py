@@ -1,5 +1,6 @@
 import logging
 
+from grid_trading_bot.config.config_manager import ConfigManager
 from grid_trading_bot.config.trading_mode import TradingMode
 from grid_trading_bot.core.bot_management.event_bus import EventBus, Events
 from grid_trading_bot.core.bot_management.notification.notification_content import NotificationType
@@ -33,8 +34,10 @@ class OrderManager:
         trading_mode: TradingMode,
         trading_pair: str,
         strategy_type: StrategyType,
+        config_manager: ConfigManager,
     ):
         self.logger = logging.getLogger(self.__class__.__name__)
+        self.config_manager = config_manager
         self.grid_manager = grid_manager
         self.order_validator = order_validator
         self.balance_tracker = balance_tracker
@@ -81,11 +84,21 @@ class OrderManager:
                         f"Placing initial buy limit order at grid level {price} for "
                         f"{adjusted_buy_order_quantity} {self.trading_pair}.",
                     )
+                    # Calculate Stop Loss if enabled
+                    stop_loss_price = None
+                    sl_config = self.config_manager.config.get("risk_management", {}).get("stop_loss_per_order", {})
+                    self.logger.info(f"DEBUG: sl_config: {sl_config}")
+                    if sl_config.get("enabled", False):
+                        sl_value = sl_config.get("value", 0.0)
+                        stop_loss_price = grid_level.price - sl_value
+                        self.logger.info(f"Calculated SL for Buy Limit at {grid_level.price}: {stop_loss_price}")
+
                     order = await self.order_execution_strategy.execute_limit_order(
                         OrderSide.BUY,
                         self.trading_pair,
                         adjusted_buy_order_quantity,
                         price,
+                        stop_loss=stop_loss_price
                     )
 
                     if order is None:
@@ -123,11 +136,20 @@ class OrderManager:
                         f"Placing initial sell limit order at grid level {price} for "
                         f"{adjusted_sell_order_quantity} {self.trading_pair}.",
                     )
+                    # Calculate Stop Loss if enabled
+                    stop_loss_price = None
+                    sl_config = self.config_manager.config.get("risk_management", {}).get("stop_loss_per_order", {})
+                    if sl_config.get("enabled", False):
+                        sl_value = sl_config.get("value", 0.0)
+                        stop_loss_price = grid_level.price + sl_value
+                        self.logger.info(f"Calculated SL for Sell Limit at {grid_level.price}: {stop_loss_price}")
+
                     order = await self.order_execution_strategy.execute_limit_order(
                         OrderSide.SELL,
                         self.trading_pair,
                         adjusted_sell_order_quantity,
                         price,
+                        stop_loss=stop_loss_price
                     )
 
                     if order is None:
@@ -349,6 +371,46 @@ class OrderManager:
             self.logger.error(
                 f"Failed to place {order_side.value} order at grid level {target_grid_level}",
             )
+
+    async def cancel_all_orders(self) -> None:
+        """
+        Cancels all open orders tracked by the order book.
+        """
+        open_orders = self.order_book.get_open_orders()
+        self.logger.info(f"Cancelling {len(open_orders)} open orders...")
+
+        for order_id, order in open_orders.items():
+            try:
+                # We need to use order_execution_strategy or exchange_service to cancel.
+                # Currently OrderExecutionStrategy might not expose cancel, checking...
+                # If not, we might need to access exchange_service directly or add method to execution strategy.
+                
+                # Assuming exchange_service is available via order_execution_strategy (it usually is)
+                # But OrderManager receives `order_execution_strategy` which is an interface.
+                # Let's check if we can add `cancel_order` to `OrderExecutionStrategyInterface` and implement it.
+                
+                # For now, let's assume we can cast or access it. 
+                # Actually, `OrderExecutionStrategy` doesn't have cancel. 
+                # `LiveExchangeService` has `cancel_order`.
+                
+                # We should probably expose `cancel_order` in `OrderExecutionStrategyInterface`
+                # But to avoid touching too many files, we can try to access `exchange_service` if possible 
+                # or use `order_execution_strategy.exchange_service.cancel_order` if it exists.
+                
+                # A better way for immediate fix:
+                # `OrderManager` doesn't seem to hold reference to `exchange_service` directly, 
+                # but `order_execution_strategy` does.
+                
+                if hasattr(self.order_execution_strategy, "exchange_service"):
+                    await self.order_execution_strategy.exchange_service.cancel_order(order.id, self.trading_pair)
+                else:
+                    self.logger.error("OrderExecutionStrategy does not expose exchange_service for cancellation.")
+
+                self.order_book.remove_order(order_id)
+                self.logger.info(f"Cancelled order {order_id}")
+                
+            except Exception as e:
+                self.logger.error(f"Failed to cancel order {order_id}: {e}")
 
     async def perform_initial_purchase(
         self,

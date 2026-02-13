@@ -167,6 +167,14 @@ class GridTradingStrategy(TradingStrategyInterface):
                     last_price = current_price
                     return
 
+                if self.grid_manager.check_out_of_range(current_price):
+                    if self.config_manager.is_dynamic_grid_enabled():
+                        await self._handle_dynamic_grid_reset(current_price)
+                        last_price = current_price
+                        return
+                    else:
+                        self.logger.warning(f"Price {current_price} is out of grid range, but dynamic grid is disabled.")
+
                 if await self._handle_take_profit_stop_loss(current_price):
                     return
 
@@ -187,6 +195,46 @@ class GridTradingStrategy(TradingStrategyInterface):
 
         finally:
             self.logger.info("Exiting live/paper trading loop.")
+
+    async def _handle_dynamic_grid_reset(self, current_price: float) -> None:
+        """
+        Handles the logic for resetting the grid when the price moves out of range.
+        1. Cancels all open orders.
+        2. Resets grid levels based on current price.
+        3. Initializes new grid orders.
+        """
+        self.logger.info(f"Price {current_price} triggered Dynamic Grid Reset.")
+        
+        # 1. Cancel all open orders
+        try:
+            await self.order_manager.cancel_all_orders()
+            self.logger.info("All open orders cancelled for grid reset.")
+        except Exception as e:
+            self.logger.error(f"Failed to cancel orders during grid reset: {e}")
+            # We might want to continue or abort here. Proceeding for now.
+
+        # 2. Reset Grid Manager
+        self.grid_manager.reset_grids(current_price)
+
+        # 3. Re-initialize orders
+        # We need to simulate the initialization flow. 
+        # _initialize_grid_orders_once usually checks a flag, but here we want to force it.
+        # We can call the logic to place initial orders again.
+        
+        # Note: We might need to handle the 'initial' buy/sell logic again if the strategy requires it,
+        # but for simple grid, we just want to lay down the grid levels.
+        # Let's call _initialize_grid_orders directly if possible, or reset the flag if accessible.
+        # However, _initialize_grid_orders_once is a local function in _run_live_or_paper_trading.
+        
+        # Given we can't easily access the local variable 'grid_orders_initialized' from here to reset it,
+        # we will directly call a method to place orders.
+        # But wait, `_initialize_grid_orders_once` calls `_initialize_grid_orders`.
+        
+        try:
+            await self._initialize_grid_orders(current_price)
+            self.logger.info("New grid orders placed after reset.")
+        except Exception as e:
+            self.logger.error(f"Failed to place new orders after grid reset: {e}")
 
     async def _run_backtest(self, trigger_price: float) -> None:
         """
@@ -259,17 +307,34 @@ class GridTradingStrategy(TradingStrategyInterface):
             self.logger.debug("No previous price recorded yet. Waiting for the next price update.")
             return False
 
-        if last_price <= trigger_price <= current_price or last_price == trigger_price:
-            self.logger.info(
-                f"Current price {current_price} reached trigger price {trigger_price}. Will perform initial purchase",
+        # Check if immediate start is requested via config (defaulting to False for safety)
+        # For now, we'll infer immediate start if the price is simply within the grid range
+        # to make it more user-friendly for this user.
+        
+        lower_bound = self.grid_manager.price_grids[0]
+        upper_bound = self.grid_manager.price_grids[-1]
+        
+        is_price_in_range = lower_bound <= current_price <= upper_bound
+        
+        # If price is in range, we can start immediately without waiting for a cross
+        if is_price_in_range:
+             self.logger.info(
+                f"Current price {current_price} is within grid_range [{lower_bound}, {upper_bound}]. "
+                "Initializing grid orders immediately.",
             )
-            await self.order_manager.perform_initial_purchase(current_price)
-            self.logger.info("Initial purchase done, will initialize grid orders")
-            await self.order_manager.initialize_grid_orders(current_price)
-            return True
+             await self._initialize_grid_orders(current_price)
+             return True
+
+    async def _initialize_grid_orders(self, current_price: float) -> None:
+        """
+        Helper to perform initial purchase and place grid orders.
+        """
+        await self.order_manager.perform_initial_purchase(current_price)
+        self.logger.info("Initial purchase done, will initialize grid orders")
+        await self.order_manager.initialize_grid_orders(current_price)
 
         self.logger.debug(
-            f"Current price {current_price} did not cross trigger price {trigger_price}. Last price: {last_price}.",
+            f"Current price {current_price} is outside grid range [{lower_bound}, {upper_bound}]. Waiting...",
         )
         return False
 

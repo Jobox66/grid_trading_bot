@@ -20,13 +20,23 @@
   "grid_strategy": {
     "type": "simple_grid",
     "spacing": "geometric",
-    "num_grids": 10,
+    "num_grids": 5,
     "range": {
       "top": 70000,
       "bottom": 60000
+    },
+    "dynamic_grid": {
+      "enabled": true,
+      "reset_trigger_threshold": 0.0,
+      "range_width_percent": 0.15
     }
   },
   "risk_management": {
+    "stop_loss_per_order": {
+      "enabled": true,
+      "type": "fixed_price_distance",
+      "value": 2000
+    },
     "take_profit": {
       "enabled": false,
       "threshold": 75000

@@ -25,6 +25,7 @@ class ConfigManager:
         with open(self.config_file) as file:
             try:
                 self.config = json.load(file)
+                self.logger.info(f"Loaded config from {self.config_file}: {self.config}")
                 self.config_validator.validate(self.config)
             except json.JSONDecodeError as e:
                 self.logger.error(f"Failed to parse config file {self.config_file}: {e}")
@@ -117,7 +118,23 @@ class ConfigManager:
 
     def get_num_grids(self):
         grid_settings = self.get_grid_settings()
-        return grid_settings.get("num_grids", None)
+        return grid_settings.get("num_grids", 100)
+
+    def get_dynamic_grid_settings(self):
+        grid_settings = self.get_grid_settings()
+        return grid_settings.get("dynamic_grid", {})
+
+    def is_dynamic_grid_enabled(self):
+        settings = self.get_dynamic_grid_settings()
+        return settings.get("enabled", False)
+
+    def get_dynamic_grid_threshold(self):
+        settings = self.get_dynamic_grid_settings()
+        return settings.get("reset_trigger_threshold", 0.0)
+
+    def get_dynamic_grid_range_width(self):
+        settings = self.get_dynamic_grid_settings()
+        return settings.get("range_width_percent", None)
 
     def get_grid_range(self):
         grid_settings = self.get_grid_settings()

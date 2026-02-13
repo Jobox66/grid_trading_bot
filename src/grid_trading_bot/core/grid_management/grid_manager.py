@@ -26,6 +26,10 @@ class GridManager:
         self.grid_levels: dict[float, GridLevel] = {}
         self._sorted_prices: list[float] = []
         self._price_index_map: dict[float, int] = {}
+        
+        # Initialize ranges from config
+        self.bottom_range = self.config_manager.get_bottom_range()
+        self.top_range = self.config_manager.get_top_range()
 
     @staticmethod
     def _create_grid_strategy(strategy_type: StrategyType) -> GridStrategy:
@@ -235,13 +239,54 @@ class GridManager:
 
     def _extract_grid_config(self) -> tuple[float, float, int, str]:
         """
-        Extracts grid configuration parameters from the configuration manager.
+        Extracts grid configuration parameters from the configuration manager (or internal state).
         """
-        bottom_range = self.config_manager.get_bottom_range()
-        top_range = self.config_manager.get_top_range()
+        # Use internal state for ranges (to support dynamic updates)
+        bottom_range = self.bottom_range
+        top_range = self.top_range
         num_grids = self.config_manager.get_num_grids()
         spacing_type = self.config_manager.get_spacing_type()
         return bottom_range, top_range, num_grids, spacing_type
+
+    def check_out_of_range(self, current_price: float) -> bool:
+        """
+        Checks if the current price is outside the active grid range.
+        If strict dynamic grid is enabled (threshold=0.0), any breach triggers true.
+        """
+        threshold = self.config_manager.get_dynamic_grid_threshold()
+        # threshold is a percentage (e.g., 0.01 for 1%). 
+        # Here we use it as absolute buffer or just verify if strictly out.
+        # For simplicity, if price < bottom * (1-threshold) or price > top * (1+threshold)
+        
+        if current_price < self.bottom_range * (1 - threshold):
+            return True
+        if current_price > self.top_range * (1 + threshold):
+            return True
+        return False
+
+    def reset_grids(self, current_price: float) -> None:
+        """
+        Resets the grid range based on the current price.
+        Calculates new top/bottom ranges and re-initializes levels.
+        """
+        range_width_percent = self.config_manager.get_dynamic_grid_range_width()
+        
+        if range_width_percent:
+            # Use fixed percentage width
+            new_bottom = current_price * (1 - range_width_percent)
+            new_top = current_price * (1 + range_width_percent)
+        else:
+            # Maintain current range width magnitude but shift center
+            current_width = self.top_range - self.bottom_range
+            half_width = current_width / 2
+            new_bottom = current_price - half_width
+            new_top = current_price + half_width
+
+        self.logger.info(f"Resetting grids. Old Range: [{self.bottom_range}, {self.top_range}]. New Range: [{new_bottom}, {new_top}]")
+        self.bottom_range = new_bottom
+        self.top_range = new_top
+        
+        self.initialize_grids_and_levels()
 
     def _calculate_price_grids_and_central_price(self) -> tuple[list[float], float]:
         """

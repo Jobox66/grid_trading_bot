@@ -70,6 +70,7 @@ class LiveOrderExecutionStrategy(OrderExecutionStrategyInterface):
         pair: str,
         quantity: float,
         price: float,
+        stop_loss: float | None = None,
     ) -> Order | None:
         try:
             raw_order = await self.exchange_service.place_order(
@@ -78,6 +79,7 @@ class LiveOrderExecutionStrategy(OrderExecutionStrategyInterface):
                 order_side.name.lower(),
                 quantity,
                 price,
+                stop_loss=stop_loss
             )
             order_result = await self._parse_order_result(raw_order)
             return order_result

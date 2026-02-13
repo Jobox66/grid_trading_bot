@@ -55,7 +55,11 @@ class GridTradingBot:
             self.trading_mode: TradingMode = self.config_manager.get_trading_mode()
             base_currency: str = self.config_manager.get_base_currency()
             quote_currency: str = self.config_manager.get_quote_currency()
-            trading_pair = f"{base_currency}/{quote_currency}"
+            exchange_name = self.config_manager.get_exchange_name()
+            if exchange_name == "exness":
+                trading_pair = f"{base_currency}{quote_currency}"
+            else:
+                trading_pair = f"{base_currency}/{quote_currency}"
             strategy_type: StrategyType = self.config_manager.get_strategy_type()
             self.logger.info(
                 f"Starting Grid Trading Bot in {self.trading_mode.value} mode with strategy: {strategy_type.value}",
@@ -69,6 +73,10 @@ class GridTradingBot:
             order_execution_strategy = OrderExecutionStrategyFactory.create(self.config_manager, self.exchange_service)
             grid_manager = GridManager(self.config_manager, strategy_type)
             order_validator = OrderValidator()
+            if self.config_manager.get_exchange_name() == "exness":
+                self.logger.info("Enabling Short Selling/Margin mode for Exness")
+                order_validator.set_allow_short_selling(True)
+            
             fee_calculator = FeeCalculator(self.config_manager)
 
             self.balance_tracker = BalanceTracker(
@@ -78,6 +86,8 @@ class GridTradingBot:
                 base_currency=base_currency,
                 quote_currency=quote_currency,
             )
+            if self.config_manager.get_exchange_name() == "exness":
+                self.balance_tracker.set_allow_short_selling(True)
             order_book = OrderBook()
 
             self.order_status_tracker = OrderStatusTracker(
@@ -105,6 +115,7 @@ class GridTradingBot:
                 self.trading_mode,
                 trading_pair,
                 strategy_type,
+                self.config_manager,
             )
 
             trading_performance_analyzer = TradingPerformanceAnalyzer(self.config_manager, order_book)

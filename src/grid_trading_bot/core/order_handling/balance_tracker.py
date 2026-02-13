@@ -44,9 +44,13 @@ class BalanceTracker:
         self.total_fees: float = 0
         self._reserved_fiat: float = 0.0
         self._reserved_crypto: float = 0.0
+        self.allow_short_selling = False
         self._lock = asyncio.Lock()
 
         self.event_bus.subscribe(Events.ORDER_FILLED, self._update_balance_on_order_completion)
+
+    def set_allow_short_selling(self, allow: bool) -> None:
+        self.allow_short_selling = allow
 
     @property
     def balance(self) -> float:
@@ -200,8 +204,15 @@ class BalanceTracker:
             if initial_order.status != OrderStatus.CLOSED:
                 raise ValueError(f"Order {initial_order.id} is not CLOSED. Cannot update balances.")
 
-            total_cost = initial_order.filled * initial_order.average
-            fee = self.fee_calculator.calculate_fee(initial_order.amount * initial_order.average)
+            if initial_order.average is not None:
+                total_cost = initial_order.filled * initial_order.average
+                fee = self.fee_calculator.calculate_fee(initial_order.amount * initial_order.average)
+            else:
+                # Fallback if average price is missing
+                self.logger.warning(f"Order {initial_order.id} has no average price. Using price {initial_order.price} as fallback.")
+                estimated_price = initial_order.price if initial_order.price else 0.0
+                total_cost = initial_order.filled * estimated_price
+                fee = self.fee_calculator.calculate_fee(initial_order.amount * estimated_price)
 
             self._crypto_balance += initial_order.filled
             self._balance -= total_cost + fee
@@ -240,9 +251,10 @@ class BalanceTracker:
             quantity: The quantity of crypto to reserve.
         """
         async with self._lock:
-            if self._crypto_balance < quantity:
+            available_crypto = self.get_adjusted_crypto_balance()
+            if not self.allow_short_selling and available_crypto < quantity:
                 raise InsufficientCryptoBalanceError(f"Insufficient crypto balance to reserve {quantity}.")
-
+            
             self._reserved_crypto += quantity
             self._crypto_balance -= quantity
             self.logger.info(
