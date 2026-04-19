@@ -11,6 +11,7 @@ class OrderBook:
         self.non_grid_orders: list[Order] = []  # Orders that are not linked to any grid level
         self.order_to_grid_map: dict[Order, GridLevel] = {}  # Mapping of Order -> GridLevel
         self._open_orders: set[Order] = set()
+        self._order_map: dict[str, Order] = {}  # Fast lookup by order ID
 
     def add_order(
         self,
@@ -29,6 +30,8 @@ class OrderBook:
             self.order_to_grid_map[order] = grid_level  # Store the grid level associated with this order
         else:
             self.non_grid_orders.append(order)  # This is a non-grid order like take profit or stop loss
+            
+        self._order_map[order.identifier] = order
 
     def get_buy_orders_with_grid(self) -> list[tuple[Order, GridLevel | None]]:
         return [(order, self.order_to_grid_map.get(order, None)) for order in self.buy_orders]
@@ -59,9 +62,22 @@ class OrderBook:
         order_id: str,
         new_status: OrderStatus,
     ) -> None:
-        for order in chain(self.buy_orders, self.sell_orders):
-            if order.identifier == order_id:
-                order.status = new_status
-                if not order.is_open():
-                    self._open_orders.discard(order)
-                break
+        """
+        Updates the status of an order efficiently using the internal map.
+        
+        Args:
+            order_id: The unique identifier of the order.
+            new_status: The new status to apply.
+        """
+        if order := self._order_map.get(order_id):
+            order.status = new_status
+            if not order.is_open():
+                self._open_orders.discard(order)
+
+    def get_open_buy_orders(self) -> list[Order]:
+        """Returns a list of all open buy orders."""
+        return [order for order in self.buy_orders if order.is_open()]
+
+    def get_open_sell_orders(self) -> list[Order]:
+        """Returns a list of all open sell orders."""
+        return [order for order in self.sell_orders if order.is_open()]

@@ -9,6 +9,7 @@ def setup_logging(
     config_name: str | None = None,
     max_file_size: int = 5_000_000,  # 5MB default max file size for rotation
     backup_count: int = 5,  # Default number of backup files
+    log_to_console: bool = True,
 ) -> None:
     """
     Sets up logging with options for console, rotating file logging, and log differentiation.
@@ -22,9 +23,10 @@ def setup_logging(
     """
     handlers = []
 
-    console_handler = logging.StreamHandler()
-    console_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
-    handlers.append(console_handler)
+    if log_to_console:
+        console_handler = logging.StreamHandler()
+        console_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+        handlers.append(console_handler)
     log_file_path = ""
 
     if log_to_file:

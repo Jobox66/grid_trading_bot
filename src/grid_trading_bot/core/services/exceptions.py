@@ -38,3 +38,9 @@ class MissingEnvironmentVariableError(Exception):
     """Raised when env variable are missing (EXCHANGE_API_KEY and/or EXCHANGE_SECRET_KEY)."""
 
     pass
+
+
+class OrderExecutionFailedError(Exception):
+    """Raised when an order execution via the exchange service fails."""
+
+    pass

@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import logging
+from typing import TYPE_CHECKING
 
 from grid_trading_bot.config.config_manager import ConfigManager
 from grid_trading_bot.core.domain.spacing_type import SpacingType
@@ -8,17 +11,22 @@ from ..order_handling.order import Order, OrderSide
 from .grid_level import GridCycleState, GridLevel
 from .grid_strategy import GridStrategy, HedgedGridStrategy, SimpleGridStrategy
 
+if TYPE_CHECKING:
+    from .position_sizing import PositionSizer
+
 
 class GridManager:
     def __init__(
         self,
         config_manager: ConfigManager,
         strategy_type: StrategyType,
+        position_sizer: PositionSizer | None = None,
     ):
         self.logger = logging.getLogger(self.__class__.__name__)
         self.config_manager: ConfigManager = config_manager
         self.strategy_type: StrategyType = strategy_type
         self.grid_strategy: GridStrategy = self._create_grid_strategy(strategy_type)
+        self.position_sizer = position_sizer
         self.price_grids: list[float]
         self.central_price: float
         self.sorted_buy_grids: list[float]
@@ -30,6 +38,8 @@ class GridManager:
         # Initialize ranges from config
         self.bottom_range = self.config_manager.get_bottom_range()
         self.top_range = self.config_manager.get_top_range()
+        
+        self.current_price: float | None = None
 
     @staticmethod
     def _create_grid_strategy(strategy_type: StrategyType) -> GridStrategy:
@@ -74,19 +84,53 @@ class GridManager:
         self,
         total_balance: float,
         current_price: float,
+        grid_level_price: float | None = None,
+        volatility_scalar: float = 1.0,
     ) -> float:
         """
         Calculates the order size for a grid level based on the total balance, total grids, and current price.
+        When a PositionSizer is configured, delegates to it for smart sizing.
 
         Args:
             total_balance: The total portfolio value in fiat.
             current_price: The current price of the trading pair.
+            grid_level_price: The price of the specific grid level (used for position sizing index).
+            volatility_scalar: Scaling factor derived from volatility (Ref_ATR / Current_ATR).
 
         Returns:
             The calculated order size as a float.
         """
         total_grids = len(self.grid_levels)
+
+        if self.position_sizer is not None and grid_level_price is not None:
+            grid_index = self._get_grid_index_from_center(grid_level_price)
+            # Check if PositionSizer accepts volatility_scalar (it should after update)
+            # But to be safe or if python is old, we just pass it if method accepts **kwargs or updated signature
+            # We updated the signature in PositionSizer, so we can pass it directly.
+            return self.position_sizer.calculate_order_size(
+                total_balance=total_balance,
+                current_price=current_price,
+                num_grid_levels=total_grids,
+                grid_index=grid_index,
+                volatility_scalar=volatility_scalar,
+            )
+
         return total_balance / total_grids / current_price
+
+    def _get_grid_index_from_center(self, grid_level_price: float) -> int:
+        """Calculate distance index from center price (0 = closest)."""
+        if not self._sorted_prices:
+            return 0
+        center_idx = self._price_index_map.get(self.central_price)
+        level_idx = self._price_index_map.get(grid_level_price)
+        if center_idx is None or level_idx is None:
+            # Fallback: find closest center index
+            center_idx = len(self._sorted_prices) // 2
+            level_idx = min(
+                range(len(self._sorted_prices)),
+                key=lambda i: abs(self._sorted_prices[i] - grid_level_price),
+            )
+        return abs(level_idx - center_idx)
 
     def get_initial_order_quantity(
         self,
@@ -258,6 +302,15 @@ class GridManager:
         # Here we use it as absolute buffer or just verify if strictly out.
         # For simplicity, if price < bottom * (1-threshold) or price > top * (1+threshold)
         
+        mode = self.config_manager.get_dynamic_grid_mode()
+
+        # Trailing Up Mode: Only trigger if price violates TOP range
+        if mode == "trailing_up":
+            if current_price > self.top_range * (1 + threshold):
+                return True
+            return False
+
+        # Reset Mode (Default): Trigger on BOTH top and bottom violations
         if current_price < self.bottom_range * (1 - threshold):
             return True
         if current_price > self.top_range * (1 + threshold):

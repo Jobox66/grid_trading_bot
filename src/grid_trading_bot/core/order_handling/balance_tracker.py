@@ -290,3 +290,15 @@ class BalanceTracker:
             float: The total account value in fiat terms.
         """
         return self.get_adjusted_fiat_balance() + self.get_adjusted_crypto_balance() * price
+
+    def get_balance_breakdown(self) -> dict[str, float]:
+        """
+        Returns a breakdown of the current balances.
+
+        Returns:
+            dict: A dictionary containing 'fiat' and 'crypto' balances.
+        """
+        return {
+            "fiat": self.get_adjusted_fiat_balance(),
+            "crypto": self.get_adjusted_crypto_balance(),
+        }

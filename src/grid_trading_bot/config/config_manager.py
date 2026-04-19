@@ -63,6 +63,10 @@ class ConfigManager:
     def get_pair(self):
         return self.config.get("pair", {})
 
+    def get_trading_pair(self):
+        pair = self.get_pair()
+        return pair.get("symbol", "BTC/USD")
+
     def get_base_currency(self):
         pair = self.get_pair()
         return pair.get("base_currency", None)
@@ -148,6 +152,28 @@ class ConfigManager:
         grid_range = self.get_grid_range()
         return grid_range.get("bottom", None)
 
+    # --- Entry Settings Accessor Methods ---
+    def get_entry_settings(self):
+        return self.config.get("entry_settings", {})
+
+    def is_entry_enabled(self):
+        settings = self.get_entry_settings()
+        return settings.get("enabled", False)
+
+    def get_entry_mode(self):
+        settings = self.get_entry_settings()
+        return settings.get("mode", "immediate")
+
+    def get_entry_price_offset_percent(self):
+        settings = self.get_entry_settings()
+        return settings.get("price_offset_percent", 0.0)
+
+    # --- Dynamic Grid Accessor Methods (Extended) ---
+    def get_dynamic_grid_mode(self):
+        settings = self.get_dynamic_grid_settings()
+        return settings.get("mode", "reset")  # Default to 'reset' behavior
+
+
     # --- Risk management (Take Profit / Stop Loss) Accessor Methods ---
     def get_risk_management(self):
         return self.config.get("risk_management", {})
@@ -175,6 +201,69 @@ class ConfigManager:
     def get_stop_loss_threshold(self):
         stop_loss = self.get_stop_loss()
         return stop_loss.get("threshold", None)
+
+    # --- Trailing SL/TP Accessor Methods ---
+    def get_take_profit_type(self) -> str:
+        take_profit = self.get_take_profit()
+        return take_profit.get("type", "fixed")
+
+    def get_take_profit_trail_distance(self) -> float | None:
+        take_profit = self.get_take_profit()
+        return take_profit.get("trail_distance", None)
+
+    def get_take_profit_trail_percent(self) -> float | None:
+        take_profit = self.get_take_profit()
+        return take_profit.get("trail_percent", None)
+
+    def get_stop_loss_type(self) -> str:
+        stop_loss = self.get_stop_loss()
+        return stop_loss.get("type", "fixed")
+
+    def get_stop_loss_trail_distance(self) -> float | None:
+        stop_loss = self.get_stop_loss()
+        return stop_loss.get("trail_distance", None)
+
+    def get_stop_loss_trail_percent(self) -> float | None:
+        stop_loss = self.get_stop_loss()
+        return stop_loss.get("trail_percent", None)
+
+    # --- Position Sizing Accessor Methods ---
+    def get_position_sizing_settings(self) -> dict:
+        grid_settings = self.get_grid_settings()
+        return grid_settings.get("position_sizing", {})
+
+    def get_position_sizing_type(self) -> str:
+        settings = self.get_position_sizing_settings()
+        return settings.get("type", "equal")
+
+    def get_position_sizing_multiplier(self) -> float:
+        settings = self.get_position_sizing_settings()
+        return settings.get("multiplier", 1.5)
+
+    # --- Exposure Control Accessor Methods ---
+    def get_exposure_control_settings(self) -> dict:
+        risk_management = self.get_risk_management()
+        return risk_management.get("exposure_control", {})
+
+    def is_exposure_control_enabled(self) -> bool:
+        settings = self.get_exposure_control_settings()
+        return settings.get("enabled", False)
+
+    def get_max_exposure_ratio(self) -> float:
+        settings = self.get_exposure_control_settings()
+        return settings.get("max_exposure_ratio", 0.8)
+
+    def get_rapid_fill_threshold(self) -> int:
+        settings = self.get_exposure_control_settings()
+        return settings.get("rapid_fill_threshold", 3)
+
+    def get_rapid_fill_window_seconds(self) -> int:
+        settings = self.get_exposure_control_settings()
+        return settings.get("rapid_fill_window_seconds", 60)
+
+    def get_exposure_control_action(self) -> str:
+        settings = self.get_exposure_control_settings()
+        return settings.get("action", "pause_and_reset")
 
     # --- Logging Accessor Methods ---
     def get_logging(self):

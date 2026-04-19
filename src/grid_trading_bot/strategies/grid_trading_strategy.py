@@ -12,6 +12,8 @@ from grid_trading_bot.core.grid_management.grid_manager import GridManager
 from grid_trading_bot.core.order_handling.balance_tracker import BalanceTracker
 from grid_trading_bot.core.order_handling.order_manager import OrderManager
 from grid_trading_bot.core.order_handling.order_simulator import OrderSimulator
+from grid_trading_bot.core.risk_management.exposure_manager import ExposureManager
+from grid_trading_bot.core.risk_management.trailing_stop_manager import TrailingStopManager
 from grid_trading_bot.core.services.exchange_interface import ExchangeInterface
 from grid_trading_bot.strategies.plotter import Plotter
 from grid_trading_bot.strategies.trading_performance_analyzer import TradingPerformanceAnalyzer
@@ -36,6 +38,8 @@ class GridTradingStrategy(TradingStrategyInterface):
         trading_pair: str,
         plotter: Plotter | None = None,
         order_simulator: OrderSimulator | None = None,
+        trailing_stop_manager: TrailingStopManager | None = None,
+        exposure_manager: ExposureManager | None = None,
     ):
         super().__init__(config_manager, balance_tracker)
         self.logger = logging.getLogger(self.__class__.__name__)
@@ -48,6 +52,8 @@ class GridTradingStrategy(TradingStrategyInterface):
         self.trading_mode = trading_mode
         self.trading_pair = trading_pair
         self.plotter = plotter
+        self.trailing_stop_manager = trailing_stop_manager
+        self.exposure_manager = exposure_manager
         self.data: pd.DataFrame | None = None
         self.close_prices = None
         self.live_trading_metrics: deque = deque(maxlen=self.MAX_LIVE_METRICS)
@@ -145,9 +151,11 @@ class GridTradingStrategy(TradingStrategyInterface):
         self.logger.info(f"Starting {'live' if self.trading_mode == TradingMode.LIVE else 'paper'} trading")
         last_price: float | None = None
         grid_orders_initialized = False
+        waiting_for_entry = self.config_manager.is_entry_enabled()
+        entry_price_target: float | None = None
 
         async def on_ticker_update(current_price):
-            nonlocal last_price, grid_orders_initialized
+            nonlocal last_price, grid_orders_initialized, entry_price_target, waiting_for_entry
             try:
                 if not self._running:
                     self.logger.info("Trading stopped; halting price updates.")
@@ -155,6 +163,41 @@ class GridTradingStrategy(TradingStrategyInterface):
 
                 account_value = self.balance_tracker.get_total_balance_value(current_price)
                 self.live_trading_metrics.append((pd.Timestamp.now(), account_value, current_price))
+
+                # Update trailing stop manager tracking
+                if self.trailing_stop_manager:
+                    self.trailing_stop_manager.update(current_price)
+
+                # --- ENTRY LOGIC ---
+                if waiting_for_entry:
+                    if entry_price_target is None:
+                        # Calculate target on first tick
+                        mode = self.config_manager.get_entry_mode()
+                        if mode == "relative_limit":
+                            offset_percent = self.config_manager.get_entry_price_offset_percent()
+                            entry_price_target = current_price * (1 - offset_percent / 100)
+                            self.logger.info(
+                                f"Entry Mode: Relative Limit. Current: {current_price}, "
+                                f"Offset: {offset_percent}%. Target: {entry_price_target:.2f}"
+                            )
+                        else:
+                            # Immediate or unknown mode -> skip waiting
+                            waiting_for_entry = False
+
+                    # Check if entry condition is met
+                    if waiting_for_entry: # Re-check in case it was disabled above
+                        if current_price <= entry_price_target:
+                            self.logger.info(f"Entry target {entry_price_target:.2f} reached (Current: {current_price}). Starting grid...")
+                            waiting_for_entry = False
+                        else:
+                            # Log periodically? For now, just return to wait.
+                            # self.logger.debug(f"Waiting for entry... Current: {current_price}, Target: {entry_price_target}")
+                            return
+
+                # --- END ENTRY LOGIC ---
+
+                # Update GridManager with current price for monitoring purposes
+                self.grid_manager.current_price = current_price
 
                 grid_orders_initialized = await self._initialize_grid_orders_once(
                     current_price,
@@ -174,6 +217,21 @@ class GridTradingStrategy(TradingStrategyInterface):
                         return
                     else:
                         self.logger.warning(f"Price {current_price} is out of grid range, but dynamic grid is disabled.")
+
+                # Check for exposure-triggered early reset
+                if self.exposure_manager and self.exposure_manager.should_trigger_early_reset():
+                    if self.config_manager.is_dynamic_grid_enabled():
+                        self.logger.warning(
+                            f"Exposure limit triggered early grid reset at price {current_price}."
+                        )
+                        await self._handle_dynamic_grid_reset(current_price)
+                        last_price = current_price
+                        return
+
+                # Check exposure status for logging
+                if self.exposure_manager:
+                    crypto_value = self.balance_tracker.crypto_balance * current_price
+                    self.exposure_manager.check_exposure(crypto_value, account_value)
 
                 if await self._handle_take_profit_stop_loss(current_price):
                     return
@@ -201,7 +259,8 @@ class GridTradingStrategy(TradingStrategyInterface):
         Handles the logic for resetting the grid when the price moves out of range.
         1. Cancels all open orders.
         2. Resets grid levels based on current price.
-        3. Initializes new grid orders.
+        3. Resets trailing stop and exposure tracking.
+        4. Initializes new grid orders.
         """
         self.logger.info(f"Price {current_price} triggered Dynamic Grid Reset.")
         
@@ -211,25 +270,17 @@ class GridTradingStrategy(TradingStrategyInterface):
             self.logger.info("All open orders cancelled for grid reset.")
         except Exception as e:
             self.logger.error(f"Failed to cancel orders during grid reset: {e}")
-            # We might want to continue or abort here. Proceeding for now.
 
         # 2. Reset Grid Manager
         self.grid_manager.reset_grids(current_price)
 
-        # 3. Re-initialize orders
-        # We need to simulate the initialization flow. 
-        # _initialize_grid_orders_once usually checks a flag, but here we want to force it.
-        # We can call the logic to place initial orders again.
-        
-        # Note: We might need to handle the 'initial' buy/sell logic again if the strategy requires it,
-        # but for simple grid, we just want to lay down the grid levels.
-        # Let's call _initialize_grid_orders directly if possible, or reset the flag if accessible.
-        # However, _initialize_grid_orders_once is a local function in _run_live_or_paper_trading.
-        
-        # Given we can't easily access the local variable 'grid_orders_initialized' from here to reset it,
-        # we will directly call a method to place orders.
-        # But wait, `_initialize_grid_orders_once` calls `_initialize_grid_orders`.
-        
+        # 3. Reset risk management tracking
+        if self.trailing_stop_manager:
+            self.trailing_stop_manager.reset()
+        if self.exposure_manager:
+            self.exposure_manager.reset()
+
+        # 4. Re-initialize orders
         try:
             await self._initialize_grid_orders(current_price)
             self.logger.info("New grid orders placed after reset.")
@@ -281,6 +332,10 @@ class GridTradingStrategy(TradingStrategyInterface):
 
             await self.order_simulator.simulate_order_fills(high_price, low_price, timestamp)
 
+            # Update trailing stop tracking during backtest
+            if self.trailing_stop_manager:
+                self.trailing_stop_manager.update(current_price)
+
             if await self._handle_take_profit_stop_loss(current_price):
                 break
 
@@ -307,23 +362,49 @@ class GridTradingStrategy(TradingStrategyInterface):
             self.logger.debug("No previous price recorded yet. Waiting for the next price update.")
             return False
 
-        # Check if immediate start is requested via config (defaulting to False for safety)
-        # For now, we'll infer immediate start if the price is simply within the grid range
-        # to make it more user-friendly for this user.
-        
+        # Check if price is within the grid range for immediate start
         lower_bound = self.grid_manager.price_grids[0]
         upper_bound = self.grid_manager.price_grids[-1]
-        
+
         is_price_in_range = lower_bound <= current_price <= upper_bound
-        
+
         # If price is in range, we can start immediately without waiting for a cross
         if is_price_in_range:
-             self.logger.info(
-                f"Current price {current_price} is within grid_range [{lower_bound}, {upper_bound}]. "
+            self.logger.info(
+                f"Current price {current_price} is within grid range [{lower_bound}, {upper_bound}]. "
                 "Initializing grid orders immediately.",
             )
-             await self._initialize_grid_orders(current_price)
-             return True
+            await self._initialize_grid_orders(current_price)
+            return True
+
+        # Dynamic grid auto-reset: if price is out of range at startup and dynamic grid
+        # is enabled, auto-reset the grid to center on current price before initializing.
+        # This prevents the deadlock where grid can never initialize because price is out
+        # of range, and dynamic grid reset can never trigger because grid isn't initialized.
+        if self.config_manager.is_dynamic_grid_enabled():
+            self.logger.warning(
+                f"Price {current_price} is outside grid range [{lower_bound}, {upper_bound}] at startup. "
+                f"Dynamic grid is enabled — auto-resetting grid to center on current price.",
+            )
+            self.grid_manager.reset_grids(current_price)
+            await self._initialize_grid_orders(current_price)
+            return True
+
+        # Fallback: check for trigger-price crossing (original logic)
+        price_crossed_above = last_price < trigger_price <= current_price
+        price_crossed_below = last_price > trigger_price >= current_price
+
+        if price_crossed_above or price_crossed_below:
+            self.logger.info(
+                f"Trigger price {trigger_price} crossed. Initializing grid orders.",
+            )
+            await self._initialize_grid_orders(current_price)
+            return True
+
+        self.logger.debug(
+            f"Current price {current_price} is outside grid range [{lower_bound}, {upper_bound}]. Waiting...",
+        )
+        return False
 
     async def _initialize_grid_orders(self, current_price: float) -> None:
         """
@@ -332,11 +413,6 @@ class GridTradingStrategy(TradingStrategyInterface):
         await self.order_manager.perform_initial_purchase(current_price)
         self.logger.info("Initial purchase done, will initialize grid orders")
         await self.order_manager.initialize_grid_orders(current_price)
-
-        self.logger.debug(
-            f"Current price {current_price} is outside grid range [{lower_bound}, {upper_bound}]. Waiting...",
-        )
-        return False
 
     def generate_performance_report(self) -> tuple[dict, list]:
         """
@@ -417,8 +493,23 @@ class GridTradingStrategy(TradingStrategyInterface):
     async def _handle_take_profit(self, current_price: float) -> bool:
         """
         Handles take-profit logic and executes a TP order if conditions are met.
+        Delegates to TrailingStopManager when available, falls back to config-based check.
         Returns True if take-profit is triggered.
         """
+        if self.trailing_stop_manager:
+            if self.trailing_stop_manager.check_take_profit(current_price):
+                eff_tp = self.trailing_stop_manager.get_effective_take_profit()
+                self.logger.info(
+                    f"Take-profit triggered at {current_price} (effective TP={eff_tp}). Executing TP order..."
+                )
+                await self.order_manager.execute_take_profit_or_stop_loss_order(
+                    current_price=current_price,
+                    take_profit_order=True,
+                )
+                return True
+            return False
+
+        # Fallback: original fixed-threshold logic
         if (
             self.config_manager.is_take_profit_enabled()
             and current_price >= self.config_manager.get_take_profit_threshold()
@@ -434,8 +525,23 @@ class GridTradingStrategy(TradingStrategyInterface):
     async def _handle_stop_loss(self, current_price: float) -> bool:
         """
         Handles stop-loss logic and executes an SL order if conditions are met.
+        Delegates to TrailingStopManager when available, falls back to config-based check.
         Returns True if stop-loss is triggered.
         """
+        if self.trailing_stop_manager:
+            if self.trailing_stop_manager.check_stop_loss(current_price):
+                eff_sl = self.trailing_stop_manager.get_effective_stop_loss()
+                self.logger.info(
+                    f"Stop-loss triggered at {current_price} (effective SL={eff_sl}). Executing SL order..."
+                )
+                await self.order_manager.execute_take_profit_or_stop_loss_order(
+                    current_price=current_price,
+                    stop_loss_order=True,
+                )
+                return True
+            return False
+
+        # Fallback: original fixed-threshold logic
         if (
             self.config_manager.is_stop_loss_enabled()
             and current_price <= self.config_manager.get_stop_loss_threshold()

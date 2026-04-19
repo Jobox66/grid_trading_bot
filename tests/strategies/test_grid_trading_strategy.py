@@ -289,6 +289,7 @@ class TestGridTradingStrategy:
         strategy = create_strategy()
 
         grid_manager.get_trigger_price.return_value = 15000
+        grid_manager.price_grids = [14000, 14500, 15000, 15500, 16000]
         order_manager.perform_initial_purchase = AsyncMock()
         order_manager.initialize_grid_orders = AsyncMock()
 
@@ -449,9 +450,10 @@ class TestGridTradingStrategy:
 
     @pytest.mark.asyncio
     async def test_initialize_grid_orders_once_trigger_price_equals_last_price(self, setup_strategy):
-        create_strategy, _, _, _, order_manager, _, _, _, _ = setup_strategy
+        create_strategy, _, _, grid_manager, order_manager, _, _, _, _ = setup_strategy
         strategy = create_strategy()
 
+        grid_manager.price_grids = [14000, 14500, 15000, 15500, 16000]
         order_manager.perform_initial_purchase = AsyncMock()
         order_manager.initialize_grid_orders = AsyncMock()
 

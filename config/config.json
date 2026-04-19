@@ -20,34 +20,82 @@
   "grid_strategy": {
     "type": "simple_grid",
     "spacing": "geometric",
-    "num_grids": 5,
+    "num_grids": 3,
     "range": {
-      "top": 70000,
-      "bottom": 60000
+      "top": 72000,
+      "bottom": 69000
+    },
+    "entry_settings": {
+      "enabled": true,
+      "mode": "relative_limit",
+      "price_offset_percent": 1.0
     },
     "dynamic_grid": {
       "enabled": true,
+      "mode": "trailing_up",
       "reset_trigger_threshold": 0.0,
       "range_width_percent": 0.15
+    },
+    "position_sizing": {
+      "type": "dynamic_volatility",
+      "multiplier": 1.0,
+      "volatility_settings": {
+        "period": 14,
+        "timeframe": "1h",
+        "reference_value": 500,
+        "min_lot_multiplier": 0.5,
+        "max_lot_multiplier": 2.0
+      }
     }
   },
   "risk_management": {
     "stop_loss_per_order": {
-      "enabled": true,
+      "enabled": false,
       "type": "fixed_price_distance",
       "value": 2000
     },
     "take_profit": {
       "enabled": false,
-      "threshold": 75000
+      "type": "limit",
+      "threshold": 75000,
+      "trailing": {
+        "enabled": false,
+        "type": "percent",
+        "distance": 1000,
+        "percent": 0.05
+      }
     },
     "stop_loss": {
       "enabled": false,
-      "threshold": 55000
+      "type": "market",
+      "threshold": 55000,
+      "trailing": {
+        "enabled": true,
+        "type": "percent",
+        "distance": 0,
+        "percent": 0.02
+      }
+    },
+    "exposure_control": {
+      "enabled": true,
+      "max_exposure_ratio": 2.0,
+      "rapid_fill_threshold": 5,
+      "rapid_fill_window_seconds": 60,
+      "action": "pause_side"
     }
   },
   "logging": {
     "log_level": "INFO",
     "log_to_file": true
+  },
+  "monitoring": {
+    "console_dashboard": {
+      "enabled": false,
+      "refresh_interval": 5
+    },
+    "notifications": {
+      "enabled": true,
+      "health_report_interval_minutes": 60
+    }
   }
 }

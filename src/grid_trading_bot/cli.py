@@ -92,7 +92,18 @@ async def run_bot(
 ) -> dict[str, Any] | None:
     config_manager = initialize_config(config_path)
     config_name = generate_config_name(config_manager)
-    setup_logging(config_manager.get_logging_level(), config_manager.should_log_to_file(), config_name)
+    
+    # Check if dashboard is enabled
+    monitoring_config = config_manager.config.get("monitoring", {})
+    dashboard_enabled = monitoring_config.get("console_dashboard", {}).get("enabled", True)
+    log_to_console = not dashboard_enabled
+    
+    setup_logging(
+        config_manager.get_logging_level(), 
+        config_manager.should_log_to_file(), 
+        config_name,
+        log_to_console=log_to_console
+    )
     event_bus = EventBus()
     notification_handler = initialize_notification_handler(config_manager, event_bus)
     bot = GridTradingBot(
@@ -103,7 +114,7 @@ async def run_bot(
         save_performance_results_path,
         no_plot,
     )
-    bot_controller = BotController(bot, event_bus)
+    bot_controller = BotController(bot, event_bus, dashboard_enabled=dashboard_enabled)
     health_check = HealthCheck(bot, notification_handler, event_bus)
 
     if profile:

@@ -18,6 +18,7 @@ class BotController:
         self,
         bot: GridTradingBot,
         event_bus: EventBus,
+        dashboard_enabled: bool = False,
     ):
         """
         Initializes the BotController.
@@ -29,6 +30,7 @@ class BotController:
         self.logger = logging.getLogger(self.__class__.__name__)
         self.bot = bot
         self.event_bus = event_bus
+        self.dashboard_enabled = dashboard_enabled
         self._stop_listening = False
         self.event_bus.subscribe(Events.STOP_BOT, self._handle_stop_event)
 
@@ -37,6 +39,14 @@ class BotController:
         Listens for user commands and processes them.
         """
         self.logger.info("Command listener started. Type 'quit' to exit.")
+        
+        if self.dashboard_enabled:
+            # Print directly to stdout to ensure user sees this before dashboard takes over
+            print("Dashboard enabled. Starting up... (Press Ctrl+C to stop)")
+            while not self._stop_listening:
+                await asyncio.sleep(1)
+            return
+
         loop = asyncio.get_event_loop()
 
         while not self._stop_listening:

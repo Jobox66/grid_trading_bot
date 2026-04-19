@@ -25,6 +25,12 @@ class TestOrderManager:
         order_simulator = Mock()
         order_simulator._simulate_fill = AsyncMock()
 
+        config_manager = Mock()
+        config_manager.config = {}
+        config_manager.get_stop_loss_threshold.return_value = 0.0
+        config_manager.get_stop_loss_type.return_value = "fixed"
+        config_manager.is_stop_loss_enabled.return_value = False
+        
         manager = OrderManager(
             grid_manager=grid_manager,
             order_validator=order_validator,
@@ -37,6 +43,7 @@ class TestOrderManager:
             trading_mode=TradingMode.LIVE,
             trading_pair="BTC/USD",
             strategy_type=StrategyType.HEDGED_GRID,
+            config_manager=config_manager,
         )
         return (
             manager,
@@ -54,7 +61,11 @@ class TestOrderManager:
         manager, grid_manager, order_validator, balance_tracker, _, _, order_execution_strategy, _ = setup_order_manager
         grid_manager.sorted_buy_grids = [50000, 49000, 48000]
         grid_manager.sorted_sell_grids = []
-        grid_manager.grid_levels = {50000: Mock(), 49000: Mock(), 48000: Mock()}
+        grid_manager.grid_levels = {
+            50000: Mock(price=50000),
+            49000: Mock(price=49000),
+            48000: Mock(price=48000),
+        }
         grid_manager.can_place_order.side_effect = lambda level, side: side == OrderSide.BUY
         order_validator.adjust_and_validate_buy_quantity.return_value = 0.01
         balance_tracker.balance = 1000
@@ -70,7 +81,11 @@ class TestOrderManager:
         manager, grid_manager, order_validator, balance_tracker, _, _, order_execution_strategy, _ = setup_order_manager
         grid_manager.sorted_sell_grids = [52000, 53000, 54000]
         grid_manager.sorted_buy_grids = []
-        grid_manager.grid_levels = {52000: Mock(), 53000: Mock(), 54000: Mock()}
+        grid_manager.grid_levels = {
+            52000: Mock(price=52000),
+            53000: Mock(price=53000),
+            54000: Mock(price=54000),
+        }
         grid_manager.can_place_order.side_effect = lambda level, side: side == OrderSide.SELL
         order_validator.adjust_and_validate_sell_quantity.return_value = 0.01
         balance_tracker.crypto_balance = 1
@@ -173,7 +188,7 @@ class TestOrderManager:
         # Setup mocks
         grid_manager.sorted_buy_grids = [48000]
         grid_manager.sorted_sell_grids = []
-        grid_manager.grid_levels = {48000: Mock()}
+        grid_manager.grid_levels = {48000: Mock(price=48000)}
         grid_manager.can_place_order.return_value = True
         grid_manager.get_order_size_for_grid_level.return_value = 0.1
         order_validator.adjust_and_validate_buy_quantity.return_value = 0.1
@@ -202,7 +217,7 @@ class TestOrderManager:
         manager, grid_manager, order_validator, balance_tracker, _, _, order_execution_strategy, _ = setup_order_manager
         grid_manager.sorted_buy_grids = [49000]
         grid_manager.sorted_sell_grids = []
-        grid_manager.grid_levels = {49000: Mock()}
+        grid_manager.grid_levels = {49000: Mock(price=49000)}
         grid_manager.can_place_order.return_value = True
         order_validator.adjust_and_validate_buy_quantity.side_effect = ValueError("Insufficient balance")
         balance_tracker.balance = 0  # Simulate insufficient balance
