@@ -46,6 +46,13 @@
         "min_lot_multiplier": 0.5,
         "max_lot_multiplier": 2.0
       }
+    },
+    "trend_filter": {
+      "enabled": false,
+      "timeframe": "1h",
+      "ema_fast": 20,
+      "ema_slow": 50,
+      "action": "pause_counter_trend"
     }
   },
   "risk_management": {

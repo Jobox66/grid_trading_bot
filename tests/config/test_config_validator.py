@@ -121,3 +121,61 @@ class TestConfigValidator:
         with pytest.raises(ConfigValidationError) as excinfo:
             config_validator.validate(valid_config)
         assert "logging.log_level" in excinfo.value.missing_fields
+
+    def test_validate_optional_settings_valid(self, config_validator, valid_config):
+        valid_config["entry_settings"] = {
+            "enabled": True,
+            "mode": "relative_limit",
+            "price_offset_percent": 1.0,
+        }
+        valid_config["grid_strategy"]["dynamic_grid"] = {
+            "enabled": True,
+            "mode": "trailing_up",
+        }
+        valid_config["grid_strategy"]["position_sizing"] = {
+            "type": "dynamic_volatility",
+            "multiplier": 1.5,
+        }
+        valid_config["risk_management"]["exposure_control"] = {
+            "enabled": True,
+            "max_exposure_ratio": 0.8,
+        }
+        valid_config["trend_filter"] = {
+            "enabled": False,
+        }
+        try:
+            config_validator.validate(valid_config)
+        except ConfigValidationError:
+            pytest.fail("Valid optional settings raised ConfigValidationError")
+
+    def test_validate_optional_settings_invalid(self, config_validator, valid_config):
+        valid_config["entry_settings"] = {
+            "enabled": "not_a_bool",
+            "mode": "invalid_mode",
+            "price_offset_percent": -5.0,
+        }
+        valid_config["grid_strategy"]["dynamic_grid"] = {
+            "enabled": 123,
+            "mode": "invalid_dynamic_mode",
+        }
+        valid_config["grid_strategy"]["position_sizing"] = {
+            "type": "unknown_type",
+            "multiplier": 0.5,
+        }
+        valid_config["risk_management"]["exposure_control"] = {
+            "enabled": "false",
+            "max_exposure_ratio": -1.0,
+        }
+        with pytest.raises(ConfigValidationError) as excinfo:
+            config_validator.validate(valid_config)
+
+        invalid_fields = excinfo.value.invalid_fields
+        assert "entry_settings.enabled" in invalid_fields
+        assert "entry_settings.mode" in invalid_fields
+        assert "entry_settings.price_offset_percent" in invalid_fields
+        assert "grid_strategy.dynamic_grid.enabled" in invalid_fields
+        assert "grid_strategy.dynamic_grid.mode" in invalid_fields
+        assert "grid_strategy.position_sizing.type" in invalid_fields
+        assert "grid_strategy.position_sizing.multiplier" in invalid_fields
+        assert "risk_management.exposure_control.enabled" in invalid_fields
+        assert "risk_management.exposure_control.max_exposure_ratio" in invalid_fields

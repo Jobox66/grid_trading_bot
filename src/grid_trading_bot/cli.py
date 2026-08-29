@@ -27,6 +27,8 @@ class ParsedArgs:
     save_performance_results: str | None = None
     no_plot: bool = False
     profile: bool = False
+    web: bool = False
+    port: int = 8000
 
 
 def validate_config_paths(ctx, param, value):
@@ -89,6 +91,8 @@ async def run_bot(
     profile: bool = False,
     save_performance_results_path: str | None = None,
     no_plot: bool = False,
+    web: bool = False,
+    port: int = 8000,
 ) -> dict[str, Any] | None:
     config_manager = initialize_config(config_path)
     config_name = generate_config_name(config_manager)
@@ -117,6 +121,16 @@ async def run_bot(
     bot_controller = BotController(bot, event_bus, dashboard_enabled=dashboard_enabled)
     health_check = HealthCheck(bot, notification_handler, event_bus)
 
+    # Check if web dashboard is enabled
+    web_config = monitoring_config.get("web_dashboard", {})
+    enable_web = web or web_config.get("enabled", False)
+    web_port = port or web_config.get("port", 8000)
+    web_runner = None
+    if enable_web:
+        from grid_trading_bot.web.server import WebServerRunner
+        web_runner = WebServerRunner(host="0.0.0.0", port=web_port)
+        await web_runner.start(bot)
+
     if profile:
         import cProfile
 
@@ -139,6 +153,11 @@ async def run_bot(
         logging.error(f"An unexpected error occurred: {e}", exc_info=True)
 
     finally:
+        if web_runner:
+            try:
+                await web_runner.stop()
+            except Exception as e:
+                logging.error(f"Error during Web Dashboard shutdown: {e}")
         try:
             await event_bus.shutdown()
 
@@ -199,17 +218,23 @@ def main():
     help="Disable the display of plots at the end of the simulation.",
 )
 @click.option(
-    "--profile",
+    "--web",
     is_flag=True,
     default=False,
-    help="Enable profiling for performance analysis.",
+    help="Launch the real-time Web Dashboard.",
 )
-def run(config, save_performance_results, no_plot, profile):
+@click.option(
+    "--port",
+    type=click.INT,
+    default=8000,
+    help="Port for the Web Dashboard (default: 8000).",
+)
+def run(config, save_performance_results, no_plot, profile, web, port):
     """Run the trading bot with the specified configuration."""
 
     async def _main():
         try:
-            tasks = [run_bot(config_path, profile, save_performance_results, no_plot) for config_path in config]
+            tasks = [run_bot(config_path, profile, save_performance_results, no_plot, web, port) for config_path in config]
 
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -269,11 +294,27 @@ _run_command = click.command(
                     default=False,
                     help="Enable profiling for performance analysis.",
                 )(
-                    lambda config, save_performance_results, no_plot, profile: ParsedArgs(
-                        config=list(config),
-                        save_performance_results=save_performance_results,
-                        no_plot=no_plot,
-                        profile=profile,
+                    click.option(
+                        "--web",
+                        is_flag=True,
+                        default=False,
+                        help="Launch the real-time Web Dashboard.",
+                    )(
+                        click.option(
+                            "--port",
+                            type=click.INT,
+                            default=8000,
+                            help="Port for the Web Dashboard (default: 8000).",
+                        )(
+                            lambda config, save_performance_results, no_plot, profile, web=False, port=8000: ParsedArgs(
+                                config=list(config),
+                                save_performance_results=save_performance_results,
+                                no_plot=no_plot,
+                                profile=profile,
+                                web=web,
+                                port=port,
+                            )
+                        )
                     )
                 )
             )

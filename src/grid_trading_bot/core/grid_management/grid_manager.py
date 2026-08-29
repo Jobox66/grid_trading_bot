@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING
 
 from grid_trading_bot.config.config_manager import ConfigManager
@@ -338,8 +339,96 @@ class GridManager:
         self.logger.info(f"Resetting grids. Old Range: [{self.bottom_range}, {self.top_range}]. New Range: [{new_bottom}, {new_top}]")
         self.bottom_range = new_bottom
         self.top_range = new_top
-        
+
         self.initialize_grids_and_levels()
+
+    def trail_up(self, current_price: float) -> tuple[list[GridLevel], list[GridLevel]]:
+        """
+        Shifts the grid range upwards when the price breaks above top_range.
+        Preserves existing intermediate levels and their states/orders.
+
+        Returns:
+            tuple (obsolete_levels, new_levels):
+            - obsolete_levels: Levels below the new bottom range (orders need cancellation).
+            - new_levels: Newly created levels in the expanded top range (ready for order placement).
+        """
+        num_grids = self.config_manager.get_num_grids()
+        spacing_type = self.config_manager.get_spacing_type()
+
+        if spacing_type == SpacingType.ARITHMETIC:
+            step = (self.top_range - self.bottom_range) / (num_grids - 1)
+            steps_to_shift = max(1, math.ceil((current_price - self.top_range) / step))
+            shift_amount = steps_to_shift * step
+            new_bottom = self.bottom_range + shift_amount
+            new_top = self.top_range + shift_amount
+        else:
+            ratio = (self.top_range / self.bottom_range) ** (1 / (num_grids - 1))
+            steps_to_shift = max(1, math.ceil(math.log(max(1.0001, current_price / self.top_range)) / math.log(ratio)))
+            multiplier = ratio ** steps_to_shift
+            new_bottom = self.bottom_range * multiplier
+            new_top = self.top_range * multiplier
+
+        self.logger.info(
+            f"Trailing Up: Shifting grids by {steps_to_shift} steps. "
+            f"Old Range: [{self.bottom_range:.2f}, {self.top_range:.2f}] -> "
+            f"New Range: [{new_bottom:.2f}, {new_top:.2f}]"
+        )
+
+        self.bottom_range = new_bottom
+        self.top_range = new_top
+
+        # Compute new grid prices
+        new_price_grids, new_central_price = self._calculate_price_grids_and_central_price()
+
+        # Identify obsolete levels (below new bottom)
+        obsolete_levels = []
+        kept_levels = {}
+        for price, level in self.grid_levels.items():
+            if price < new_bottom - 1e-4:
+                obsolete_levels.append(level)
+            else:
+                kept_levels[price] = level
+
+        # Identify new levels to create
+        new_levels = []
+        updated_grid_levels = {}
+
+        for p in new_price_grids:
+            matched = False
+            for old_p, level in kept_levels.items():
+                if abs(old_p - p) < 1e-4:
+                    updated_grid_levels[p] = level
+                    matched = True
+                    break
+            if not matched:
+                initial_state = (
+                    GridCycleState.READY_TO_SELL
+                    if self.strategy_type == StrategyType.SIMPLE_GRID
+                    else GridCycleState.READY_TO_BUY_OR_SELL
+                )
+                new_lvl = GridLevel(p, initial_state)
+                new_levels.append(new_lvl)
+                updated_grid_levels[p] = new_lvl
+
+        self.grid_levels = updated_grid_levels
+        self.price_grids = new_price_grids
+        self.central_price = new_central_price
+        self._sorted_prices = sorted(self.price_grids)
+        self._price_index_map = {p: i for i, p in enumerate(self._sorted_prices)}
+
+        if self.strategy_type == StrategyType.SIMPLE_GRID:
+            self.sorted_buy_grids = [p for p in self.price_grids if p <= self.central_price]
+            self.sorted_sell_grids = [p for p in self.price_grids if p > self.central_price]
+        else:
+            self.sorted_buy_grids = self.price_grids[:-1]
+            self.sorted_sell_grids = self.price_grids[1:]
+
+        self.logger.info(
+            f"Trailing Up Complete: {len(obsolete_levels)} obsolete levels removed, "
+            f"{len(new_levels)} new levels added. Active grids: {len(self.grid_levels)}"
+        )
+
+        return obsolete_levels, new_levels
 
     def _calculate_price_grids_and_central_price(self) -> tuple[list[float], float]:
         """

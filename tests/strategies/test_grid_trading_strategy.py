@@ -10,6 +10,7 @@ from grid_trading_bot.config.trading_mode import TradingMode
 from grid_trading_bot.core.bot_management.event_bus import EventBus
 from grid_trading_bot.core.grid_management.grid_manager import GridManager
 from grid_trading_bot.core.order_handling.balance_tracker import BalanceTracker
+from grid_trading_bot.core.order_handling.order import OrderStatus
 from grid_trading_bot.core.order_handling.order_manager import OrderManager
 from grid_trading_bot.core.order_handling.order_simulator import OrderSimulator
 from grid_trading_bot.core.services.exchange_interface import ExchangeInterface
@@ -500,3 +501,25 @@ class TestGridTradingStrategy:
         await strategy.run()
 
         exchange_service.listen_to_ticker_updates.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_handle_trailing_grid_shift(self, setup_strategy):
+        create_strategy, _, _, grid_manager, order_manager, _, _, _, _ = setup_strategy
+        strategy = create_strategy(TradingMode.LIVE)
+
+        mock_level_obs = Mock(price=1000)
+        mock_order_obs = Mock(identifier="order-obs", status=OrderStatus.OPEN)
+        mock_level_obs.orders = [mock_order_obs]
+
+        mock_level_new = Mock(price=2200)
+        grid_manager.trail_up = Mock(return_value=([mock_level_obs], [mock_level_new]))
+        order_manager.cancel_order = AsyncMock()
+        order_manager._initialize_buy_orders = AsyncMock()
+        order_manager._initialize_sell_orders = AsyncMock()
+
+        await strategy._handle_trailing_grid_shift(current_price=2200)
+
+        grid_manager.trail_up.assert_called_once_with(2200)
+        order_manager.cancel_order.assert_awaited_once_with("order-obs")
+        order_manager._initialize_buy_orders.assert_awaited_once()
+        order_manager._initialize_sell_orders.assert_awaited_once()

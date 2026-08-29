@@ -24,6 +24,7 @@ class ConfigValidator:
         missing_fields += missing_grid_settings
         invalid_fields += invalid_grid_settings
         invalid_fields += self._validate_limits(config)
+        invalid_fields += self._validate_optional_settings(config)
         missing_logging_settings, invalid_logging_settings = self._validate_logging(config)
         missing_fields += missing_logging_settings
         invalid_fields += invalid_logging_settings
@@ -206,3 +207,68 @@ class ConfigValidator:
             self.logger.error(f"Missing logging fields: {missing_fields}")
 
         return missing_fields, invalid_fields
+
+    def _validate_optional_settings(self, config):
+        invalid_fields = []
+        grid_strategy = config.get("grid_strategy", {})
+
+        # 1. Entry settings (can be in root or under grid_strategy)
+        entry_settings = config.get("entry_settings") or grid_strategy.get("entry_settings")
+        if entry_settings is not None:
+            if not isinstance(entry_settings.get("enabled"), bool):
+                self.logger.error("entry_settings.enabled must be a boolean.")
+                invalid_fields.append("entry_settings.enabled")
+            valid_modes = ["immediate", "relative_limit", "rsi_oversold", "price_below"]
+            mode = entry_settings.get("mode")
+            if mode is not None and mode not in valid_modes:
+                self.logger.error(f"Invalid entry_settings.mode: {mode}. Must be one of {valid_modes}.")
+                invalid_fields.append("entry_settings.mode")
+            offset = entry_settings.get("price_offset_percent")
+            if offset is not None and (not isinstance(offset, (int, float)) or offset < 0):
+                self.logger.error("entry_settings.price_offset_percent must be a non-negative number.")
+                invalid_fields.append("entry_settings.price_offset_percent")
+
+        # 2. Dynamic grid
+        dynamic_grid = grid_strategy.get("dynamic_grid")
+        if dynamic_grid is not None:
+            if not isinstance(dynamic_grid.get("enabled"), bool):
+                self.logger.error("dynamic_grid.enabled must be a boolean.")
+                invalid_fields.append("grid_strategy.dynamic_grid.enabled")
+            valid_dynamic_modes = ["reset", "trailing_up"]
+            dynamic_mode = dynamic_grid.get("mode")
+            if dynamic_mode is not None and dynamic_mode not in valid_dynamic_modes:
+                self.logger.error(f"Invalid dynamic_grid.mode: {dynamic_mode}. Must be one of {valid_dynamic_modes}.")
+                invalid_fields.append("grid_strategy.dynamic_grid.mode")
+
+        # 3. Position sizing
+        pos_sizing = grid_strategy.get("position_sizing")
+        if pos_sizing is not None:
+            valid_sizing_types = ["equal", "martingale", "anti_martingale", "dynamic_volatility"]
+            sizing_type = pos_sizing.get("type")
+            if sizing_type is not None and sizing_type not in valid_sizing_types:
+                self.logger.error(f"Invalid position_sizing.type: {sizing_type}. Must be one of {valid_sizing_types}.")
+                invalid_fields.append("grid_strategy.position_sizing.type")
+            multiplier = pos_sizing.get("multiplier")
+            if multiplier is not None and (not isinstance(multiplier, (int, float)) or multiplier < 1.0):
+                self.logger.error("position_sizing.multiplier must be a number >= 1.0.")
+                invalid_fields.append("grid_strategy.position_sizing.multiplier")
+
+        # 4. Exposure control
+        exposure_control = config.get("risk_management", {}).get("exposure_control")
+        if exposure_control is not None:
+            if not isinstance(exposure_control.get("enabled"), bool):
+                self.logger.error("exposure_control.enabled must be a boolean.")
+                invalid_fields.append("risk_management.exposure_control.enabled")
+            max_ratio = exposure_control.get("max_exposure_ratio")
+            if max_ratio is not None and (not isinstance(max_ratio, (int, float)) or max_ratio <= 0):
+                self.logger.error("exposure_control.max_exposure_ratio must be a positive number.")
+                invalid_fields.append("risk_management.exposure_control.max_exposure_ratio")
+
+        # 5. Trend filter
+        trend_filter = config.get("trend_filter") or grid_strategy.get("trend_filter")
+        if trend_filter is not None:
+            if not isinstance(trend_filter.get("enabled"), bool):
+                self.logger.error("trend_filter.enabled must be a boolean.")
+                invalid_fields.append("trend_filter.enabled")
+
+        return invalid_fields

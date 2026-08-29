@@ -118,7 +118,10 @@ class PositionSizer:
         """Factory method to create a PositionSizer from configuration."""
         sizing_type_str = config_manager.get_position_sizing_type()
         raw_multiplier = config_manager.get_position_sizing_multiplier()
-        volatility_settings = config_manager.config.get("grid_strategy", {}).get("position_sizing", {}).get("volatility_settings", {})
+        cfg = getattr(config_manager, "config", {})
+        if not isinstance(cfg, dict):
+            cfg = {}
+        volatility_settings = cfg.get("grid_strategy", {}).get("position_sizing", {}).get("volatility_settings", {})
 
         try:
             multiplier = float(raw_multiplier)

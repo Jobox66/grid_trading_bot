@@ -286,8 +286,13 @@ class GridTradingBot:
             self.order_status_tracker.start_tracking()
             self.strategy.initialize_strategy()
         
-            # self.monitoring_service.start()
-            self.logger.info("Dashboard disabled for debugging.")
+            cfg = getattr(self.config_manager, "config", {})
+            dashboard_enabled = cfg.get("monitoring", {}).get("console_dashboard", {}).get("enabled", False) if isinstance(cfg, dict) else False
+            if dashboard_enabled:
+                self.monitoring_service.start()
+                self.logger.info("Console Dashboard started.")
+            else:
+                self.logger.info("Console Dashboard disabled via config.")
         
             await self.strategy.run()
 

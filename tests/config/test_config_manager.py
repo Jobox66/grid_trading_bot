@@ -165,3 +165,29 @@ class TestConfigManager:
     def test_get_stop_loss_threshold_default(self, config_manager):
         del config_manager.config["risk_management"]["stop_loss"]
         assert config_manager.get_stop_loss_threshold() is None
+
+    def test_entry_settings_root_and_nested_fallback(self, config_manager):
+        # 1. When entry_settings is at root
+        config_manager.config["entry_settings"] = {"enabled": True, "mode": "relative_limit", "price_offset_percent": 1.5}
+        assert config_manager.is_entry_enabled() is True
+        assert config_manager.get_entry_mode() == "relative_limit"
+        assert config_manager.get_entry_price_offset_percent() == 1.5
+
+        # 2. When entry_settings is nested in grid_strategy
+        del config_manager.config["entry_settings"]
+        config_manager.config["grid_strategy"]["entry_settings"] = {"enabled": True, "mode": "rsi_oversold", "price_offset_percent": 0.5}
+        assert config_manager.is_entry_enabled() is True
+        assert config_manager.get_entry_mode() == "rsi_oversold"
+        assert config_manager.get_entry_price_offset_percent() == 0.5
+
+    def test_trend_filter_settings(self, config_manager):
+        config_manager.config["grid_strategy"]["trend_filter"] = {
+            "enabled": True,
+            "timeframe": "4h",
+            "ema_fast": 12,
+            "ema_slow": 26,
+        }
+        assert config_manager.is_trend_filter_enabled() is True
+        assert config_manager.get_trend_filter_timeframe() == "4h"
+        assert config_manager.get_trend_filter_ema_fast() == 12
+        assert config_manager.get_trend_filter_ema_slow() == 26

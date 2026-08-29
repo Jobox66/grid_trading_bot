@@ -10,6 +10,7 @@ from grid_trading_bot.config.trading_mode import TradingMode
 from grid_trading_bot.core.bot_management.event_bus import EventBus, Events
 from grid_trading_bot.core.grid_management.grid_manager import GridManager
 from grid_trading_bot.core.order_handling.balance_tracker import BalanceTracker
+from grid_trading_bot.core.order_handling.order import OrderSide, OrderStatus
 from grid_trading_bot.core.order_handling.order_manager import OrderManager
 from grid_trading_bot.core.order_handling.order_simulator import OrderSimulator
 from grid_trading_bot.core.risk_management.exposure_manager import ExposureManager
@@ -170,9 +171,8 @@ class GridTradingStrategy(TradingStrategyInterface):
 
                 # --- ENTRY LOGIC ---
                 if waiting_for_entry:
+                    mode = self.config_manager.get_entry_mode()
                     if entry_price_target is None:
-                        # Calculate target on first tick
-                        mode = self.config_manager.get_entry_mode()
                         if mode == "relative_limit":
                             offset_percent = self.config_manager.get_entry_price_offset_percent()
                             entry_price_target = current_price * (1 - offset_percent / 100)
@@ -180,24 +180,48 @@ class GridTradingStrategy(TradingStrategyInterface):
                                 f"Entry Mode: Relative Limit. Current: {current_price}, "
                                 f"Offset: {offset_percent}%. Target: {entry_price_target:.2f}"
                             )
+                        elif mode == "price_below":
+                            entry_price_target = float(self.config_manager.get_entry_settings().get("price", current_price))
+                            self.logger.info(f"Entry Mode: Price Below. Target: {entry_price_target:.2f}")
+                        elif mode == "rsi_oversold":
+                            self.logger.info(f"Entry Mode: RSI Oversold. Current: {current_price}. Waiting for dip...")
                         else:
-                            # Immediate or unknown mode -> skip waiting
                             waiting_for_entry = False
 
-                    # Check if entry condition is met
-                    if waiting_for_entry: # Re-check in case it was disabled above
-                        if current_price <= entry_price_target:
-                            self.logger.info(f"Entry target {entry_price_target:.2f} reached (Current: {current_price}). Starting grid...")
+                    if waiting_for_entry:
+                        entry_condition_met = False
+                        if mode in ("relative_limit", "price_below") and entry_price_target is not None:
+                            if current_price <= entry_price_target:
+                                entry_condition_met = True
+                        elif mode == "rsi_oversold":
+                            try:
+                                exchange_service = getattr(self.order_manager.order_execution_strategy, "exchange_service", None)
+                                if exchange_service:
+                                    ohlcv = await asyncio.to_thread(exchange_service.fetch_ohlcv, self.trading_pair, "1h", "", "")
+                                    if ohlcv is not None and len(ohlcv) >= 15:
+                                        rsi = self.order_manager.indicator_calculator.calculate_rsi(ohlcv, period=14)
+                                        rsi_thresh = self.config_manager.get_entry_settings().get("rsi_threshold", 40)
+                                        if rsi is not None and rsi <= rsi_thresh:
+                                            self.logger.info(f"RSI Oversold met (RSI={rsi:.1f} <= {rsi_thresh}).")
+                                            entry_condition_met = True
+                            except Exception as e:
+                                self.logger.debug(f"Error checking RSI entry: {e}")
+
+                        if entry_condition_met:
+                            self.logger.info(f"Entry condition met at price {current_price}. Starting grid...")
                             waiting_for_entry = False
                         else:
-                            # Log periodically? For now, just return to wait.
-                            # self.logger.debug(f"Waiting for entry... Current: {current_price}, Target: {entry_price_target}")
                             return
 
                 # --- END ENTRY LOGIC ---
 
                 # Update GridManager with current price for monitoring purposes
                 self.grid_manager.current_price = current_price
+                try:
+                    from grid_trading_bot.web.state_bridge import global_state_bridge
+                    global_state_bridge.update_price(current_price)
+                except Exception:
+                    pass
 
                 grid_orders_initialized = await self._initialize_grid_orders_once(
                     current_price,
@@ -210,9 +234,16 @@ class GridTradingStrategy(TradingStrategyInterface):
                     last_price = current_price
                     return
 
+                # Trend Filter Check
+                await self._evaluate_trend_filter(current_price)
+
                 if self.grid_manager.check_out_of_range(current_price):
                     if self.config_manager.is_dynamic_grid_enabled():
-                        await self._handle_dynamic_grid_reset(current_price)
+                        dynamic_mode = self.config_manager.get_dynamic_grid_mode()
+                        if dynamic_mode == "trailing_up":
+                            await self._handle_trailing_grid_shift(current_price)
+                        else:
+                            await self._handle_dynamic_grid_reset(current_price)
                         last_price = current_price
                         return
                     else:
@@ -286,6 +317,78 @@ class GridTradingStrategy(TradingStrategyInterface):
             self.logger.info("New grid orders placed after reset.")
         except Exception as e:
             self.logger.error(f"Failed to place new orders after grid reset: {e}")
+
+    async def _handle_trailing_grid_shift(self, current_price: float) -> None:
+        """
+        Handles True Trailing Grid by shifting the grid upwards:
+        1. Calls grid_manager.trail_up(current_price) to get obsolete & new levels.
+        2. Cancels open orders on obsolete levels (below new bottom range).
+        3. Initializes orders on newly added levels in the expanded range.
+        4. Keeps existing intermediate levels and positions intact!
+        """
+        self.logger.info(f"Price {current_price} triggered Trailing Grid Shift.")
+        obsolete_levels, new_levels = self.grid_manager.trail_up(current_price)
+
+        # 1. Cancel open orders on obsolete levels
+        for level in obsolete_levels:
+            for order in list(level.orders):
+                if order.status == OrderStatus.OPEN:
+                    try:
+                        await self.order_manager.cancel_order(order.identifier)
+                    except Exception as e:
+                        self.logger.warning(
+                            f"Failed to cancel order {order.identifier} on obsolete level {level.price}: {e}"
+                        )
+
+        # 2. Place new grid orders for newly added levels
+        try:
+            volatility_scalar = getattr(self.order_manager, "latest_volatility_scalar", 1.0)
+            await self.order_manager._initialize_buy_orders(current_price, volatility_scalar)
+            await self.order_manager._initialize_sell_orders(current_price, volatility_scalar)
+            self.logger.info(f"Trailing Grid Shift Complete: {len(new_levels)} new levels processed.")
+        except Exception as e:
+            self.logger.error(f"Failed placing orders after trailing grid shift: {e}")
+
+    async def _evaluate_trend_filter(self, current_price: float) -> None:
+        """
+        Evaluates market trend using EMA fast/slow and instructs ExposureManager
+        to pause or resume orders accordingly.
+        """
+        if not self.config_manager.is_trend_filter_enabled() or not self.exposure_manager:
+            return
+
+        try:
+            exchange_service = getattr(self.order_manager.order_execution_strategy, "exchange_service", None)
+            if not exchange_service:
+                return
+
+            timeframe = self.config_manager.get_trend_filter_timeframe()
+            ema_fast_p = self.config_manager.get_trend_filter_ema_fast()
+            ema_slow_p = self.config_manager.get_trend_filter_ema_slow()
+
+            ohlcv = await asyncio.to_thread(exchange_service.fetch_ohlcv, self.trading_pair, timeframe, "", "")
+            if ohlcv is None or len(ohlcv) < ema_slow_p:
+                return
+
+            ema_fast = self.order_manager.indicator_calculator.calculate_ema(ohlcv, period=ema_fast_p)
+            ema_slow = self.order_manager.indicator_calculator.calculate_ema(ohlcv, period=ema_slow_p)
+
+            if ema_fast is None or ema_slow is None:
+                return
+
+            # Strong Downtrend: EMA fast < EMA slow and price < ema_fast
+            if ema_fast < ema_slow and current_price < ema_fast:
+                self.exposure_manager.pause_side(
+                    OrderSide.BUY,
+                    reason=f"Strong Downtrend detected: EMA{ema_fast_p}={ema_fast:.2f} < EMA{ema_slow_p}={ema_slow:.2f}"
+                )
+            else:
+                self.exposure_manager.resume_side(
+                    OrderSide.BUY,
+                    reason="Downtrend cleared"
+                )
+        except Exception as e:
+            self.logger.debug(f"Trend filter evaluation error: {e}")
 
     async def _run_backtest(self, trigger_price: float) -> None:
         """

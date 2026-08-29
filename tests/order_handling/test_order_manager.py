@@ -371,3 +371,21 @@ class TestOrderManager:
             NotificationType.ORDER_CANCELLED,
             order_details=str(mock_order),
         )
+
+    @pytest.mark.asyncio
+    async def test_cancel_order(self, setup_order_manager):
+        manager, _, _, balance_tracker, order_book, _, order_execution_strategy, _ = setup_order_manager
+        mock_exchange = Mock()
+        mock_exchange.cancel_order = AsyncMock()
+        order_execution_strategy.exchange_service = mock_exchange
+        balance_tracker.release_reserved_fiat = AsyncMock()
+        balance_tracker.release_reserved_crypto = AsyncMock()
+
+        mock_order = Mock(identifier="order-1", side=OrderSide.BUY, amount=0.1, price=50000.0)
+        order_book.get_order.return_value = mock_order
+
+        await manager.cancel_order("order-1")
+
+        mock_exchange.cancel_order.assert_awaited_once_with("order-1", "BTC/USD")
+        balance_tracker.release_reserved_fiat.assert_awaited_once_with(5000.0)
+        order_book.remove_order.assert_called_once_with("order-1")

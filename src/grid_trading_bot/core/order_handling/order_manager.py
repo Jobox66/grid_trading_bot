@@ -1,12 +1,15 @@
 from __future__ import annotations
+
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
 import pandas as pd
 from grid_trading_bot.core.indicators.indicator_calculator import IndicatorCalculator
 from grid_trading_bot.core.bot_management.event_bus import Events, EventBus
-from grid_trading_bot.core.services.exceptions import OrderExecutionFailedError
-from grid_trading_bot.core.order_handling.order import OrderSide
+from grid_trading_bot.core.order_handling.exceptions import OrderExecutionFailedError
+from grid_trading_bot.core.services.exceptions import OrderExecutionFailedError as ServiceOrderExecutionFailedError
+from grid_trading_bot.core.order_handling.order import Order, OrderSide
 from grid_trading_bot.core.bot_management.notification.notification_content import NotificationType
 from grid_trading_bot.config.trading_mode import TradingMode
 
@@ -125,21 +128,33 @@ class OrderManager:
             
             start_date_str = start_date_dt.isoformat()
             end_date_str = end_date_dt.isoformat()
-            
-            ohlcv_data = await exchange_service.fetch_ohlcv(
-                pair=self.trading_pair,
-                timeframe=timeframe,
-                start_date=start_date_str,
-                end_date=end_date_str
-            )
 
-            if not ohlcv_data:
+            if asyncio.iscoroutinefunction(exchange_service.fetch_ohlcv):
+                ohlcv_data = await exchange_service.fetch_ohlcv(
+                    pair=self.trading_pair,
+                    timeframe=timeframe,
+                    start_date=start_date_str,
+                    end_date=end_date_str,
+                )
+            else:
+                ohlcv_data = await asyncio.to_thread(
+                    exchange_service.fetch_ohlcv,
+                    self.trading_pair,
+                    timeframe,
+                    start_date_str,
+                    end_date_str,
+                )
+
+            if ohlcv_data is None or (hasattr(ohlcv_data, '__len__') and len(ohlcv_data) == 0):
                 self.logger.warning("No OHLCV data fetched. Using default scalar 1.0.")
                 return 1.0
-                
-            # Convert to DataFrame
-            df = pd.DataFrame(ohlcv_data, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
-            
+
+            # Convert to DataFrame if not already
+            if isinstance(ohlcv_data, pd.DataFrame):
+                df = ohlcv_data
+            else:
+                df = pd.DataFrame(ohlcv_data, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
+
             current_atr = self.indicator_calculator.calculate_atr(df, period=period)
             
             if current_atr is None or current_atr <= 0:
@@ -263,7 +278,7 @@ class OrderManager:
                     await self._handle_order_init_error("sell", price, e)
 
     async def _handle_order_init_error(self, side: str, price: float, error: Exception) -> None:
-        if isinstance(error, OrderExecutionFailedError):
+        if isinstance(error, (OrderExecutionFailedError, ServiceOrderExecutionFailedError)):
             self.logger.error(f"Failed to initialize {side} order at grid level {price} - {error!s}", exc_info=True)
             await self.notification_handler.async_send_notification(
                 NotificationType.ORDER_FAILED,
@@ -492,6 +507,31 @@ class OrderManager:
                 f"Failed to place {order_side.value} order at grid level {target_grid_level}",
             )
 
+    async def cancel_order(self, order_id: str) -> None:
+        """Cancels a single open order by its ID and releases reserved funds."""
+        order = self.order_book.get_order(order_id)
+        if not order:
+            self.logger.warning(f"Order {order_id} not found in order book for cancellation.")
+            return
+
+        try:
+            if hasattr(self.order_execution_strategy, "exchange_service"):
+                await self.order_execution_strategy.exchange_service.cancel_order(order.identifier, self.trading_pair)
+            else:
+                self.logger.error("OrderExecutionStrategy does not expose exchange_service for cancellation.")
+
+            # Release reserved funds in balance tracker
+            if order.side == OrderSide.BUY:
+                await self.balance_tracker.release_reserved_fiat(order.amount * order.price)
+            else:
+                await self.balance_tracker.release_reserved_crypto(order.amount)
+
+            self.order_book.remove_order(order_id)
+            self.logger.info(f"Cancelled order {order_id}")
+
+        except Exception as e:
+            self.logger.error(f"Failed to cancel order {order_id}: {e}")
+
     async def cancel_all_orders(self) -> None:
         """
         Cancels all open orders tracked by the order book.
@@ -499,38 +539,8 @@ class OrderManager:
         open_orders = self.order_book.get_open_orders()
         self.logger.info(f"Cancelling {len(open_orders)} open orders...")
 
-        for order_id, order in open_orders.items():
-            try:
-                # We need to use order_execution_strategy or exchange_service to cancel.
-                # Currently OrderExecutionStrategy might not expose cancel, checking...
-                # If not, we might need to access exchange_service directly or add method to execution strategy.
-                
-                # Assuming exchange_service is available via order_execution_strategy (it usually is)
-                # But OrderManager receives `order_execution_strategy` which is an interface.
-                # Let's check if we can add `cancel_order` to `OrderExecutionStrategyInterface` and implement it.
-                
-                # For now, let's assume we can cast or access it. 
-                # Actually, `OrderExecutionStrategy` doesn't have cancel. 
-                # `LiveExchangeService` has `cancel_order`.
-                
-                # We should probably expose `cancel_order` in `OrderExecutionStrategyInterface`
-                # But to avoid touching too many files, we can try to access `exchange_service` if possible 
-                # or use `order_execution_strategy.exchange_service.cancel_order` if it exists.
-                
-                # A better way for immediate fix:
-                # `OrderManager` doesn't seem to hold reference to `exchange_service` directly, 
-                # but `order_execution_strategy` does.
-                
-                if hasattr(self.order_execution_strategy, "exchange_service"):
-                    await self.order_execution_strategy.exchange_service.cancel_order(order.id, self.trading_pair)
-                else:
-                    self.logger.error("OrderExecutionStrategy does not expose exchange_service for cancellation.")
-
-                self.order_book.remove_order(order_id)
-                self.logger.info(f"Cancelled order {order_id}")
-                
-            except Exception as e:
-                self.logger.error(f"Failed to cancel order {order_id}: {e}")
+        for order in open_orders:
+            await self.cancel_order(order.identifier)
 
     async def perform_initial_purchase(
         self,
@@ -637,7 +647,7 @@ class OrderManager:
             )
             self.logger.info(f"{event} triggered at {current_price} and sell order executed.")
 
-        except OrderExecutionFailedError as e:
+        except (OrderExecutionFailedError, ServiceOrderExecutionFailedError) as e:
             self.logger.error(f"Order execution failed: {e!s}")
             await self.notification_handler.async_send_notification(
                 NotificationType.ORDER_FAILED,

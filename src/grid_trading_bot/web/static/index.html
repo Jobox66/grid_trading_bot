@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Grid Trading Bot - Real-Time Dashboard</title>
+    
+    <!-- Modern Typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    
+    <!-- TradingView Lightweight Charts Library (Local & Offline Ready) -->
+    <script src="/static/js/lightweight-charts.js"></script>
+
+    <!-- Custom Dashboard Styles -->
+    <link rel="stylesheet" href="/static/css/dashboard.css">
+</head>
+<body>
+    <div class="dashboard-container">
+        
+        <!-- HEADER BAR -->
+        <header class="header-bar glass-panel">
+            <div class="header-left">
+                <div class="logo-wrapper">
+                    <div class="logo-icon">⚡</div>
+                    <div class="logo-text">
+                        <h1>GRID TRADING BOT</h1>
+                        <span class="subtitle">AI & Quantitative Spot Strategy</span>
+                    </div>
+                </div>
+
+                <div class="market-badge">
+                    <span class="pulse-dot"></span>
+                    <span id="tradingPair">BTC/USD</span>
+                    <span style="color: var(--text-muted); margin: 0 4px;">•</span>
+                    <span id="exchangeName" style="color: var(--color-accent);">EXNESS</span>
+                    <span style="color: var(--text-muted); margin: 0 4px;">•</span>
+                    <span>$<span id="currentPrice">0.00</span></span>
+                </div>
+            </div>
+
+            <div class="header-right">
+                <div id="botStatusBadge" class="status-tag running">RUNNING</div>
+                <div class="controls-group">
+                    <button id="btnPause" class="btn btn-pause">⏸ Tạm dừng</button>
+                    <button id="btnResume" class="btn btn-resume" style="display: none;">▶ Tiếp tục</button>
+                    <button id="btnStop" class="btn btn-stop">🛑 Dừng Bot</button>
+                </div>
+            </div>
+        </header>
+
+        <!-- KPI METRICS ROW -->
+        <section class="metrics-row">
+            <div class="metric-card glass-panel">
+                <div class="metric-header">
+                    <span class="metric-title">Tổng Tài Sản (Equity)</span>
+                    <span class="metric-icon">💰</span>
+                </div>
+                <div class="metric-value" id="totalEquity">$10,000.00</div>
+                <div class="metric-footer">
+                    <span style="color: var(--text-secondary);">Fiat: <strong id="fiatBalance" style="color: #fff;">$10,000.00</strong></span>
+                    <span style="color: var(--text-muted); margin: 0 4px;">|</span>
+                    <span style="color: var(--text-secondary);">Crypto: <strong id="cryptoBalance" style="color: #fff;">0.0000 BTC</strong></span>
+                </div>
+            </div>
+
+            <div class="metric-card glass-panel">
+                <div class="metric-header">
+                    <span class="metric-title">Lợi Nhuận Ròng (PnL)</span>
+                    <span class="metric-icon">📈</span>
+                </div>
+                <div class="metric-value pnl-positive" id="pnlValue">+$0.00 (+0.00%)</div>
+                <div class="metric-footer">
+                    <span style="color: var(--text-secondary);">Chiến lược: <strong>Simple Geometric Grid</strong></span>
+                </div>
+            </div>
+
+            <div class="metric-card glass-panel">
+                <div class="metric-header">
+                    <span class="metric-title">Vùng Lưới Hoạt Động</span>
+                    <span class="metric-icon">🎯</span>
+                </div>
+                <div class="metric-value" id="gridRange">$68,000 - $72,000</div>
+                <div class="metric-footer">
+                    <span style="color: var(--text-secondary);">Số tầng lưới: <strong id="activeLevelsCount" style="color: var(--color-accent);">10 Levels</strong></span>
+                </div>
+            </div>
+
+            <div class="metric-card glass-panel">
+                <div class="metric-header">
+                    <span class="metric-title">Lệnh Đang Mở (Open Orders)</span>
+                    <span class="metric-icon">📑</span>
+                </div>
+                <div class="metric-value" id="openOrdersCount">0</div>
+                <div class="metric-footer">
+                    <span style="color: var(--text-secondary);">Chế độ dời lưới: <strong style="color: var(--color-buy);">True Trailing Up</strong></span>
+                </div>
+            </div>
+        </section>
+
+        <!-- MAIN SECTION: CHART & ORDER MATRIX -->
+        <section class="main-grid">
+            
+            <!-- LEFT: TRADINGVIEW CHART -->
+            <div class="glass-panel" style="display: flex; flex-direction: column;">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <span>📊 Biểu Đồ Nến & Các Tầng Lưới Grid</span>
+                    </div>
+                    <div class="chart-legend">
+                        <div class="legend-item">
+                            <span class="legend-dot buy"></span>
+                            <span>Buy Grid</span>
+                        </div>
+                        <div class="legend-item">
+                            <span class="legend-dot sell"></span>
+                            <span>Sell Grid</span>
+                        </div>
+                        <div class="legend-item">
+                            <span class="legend-dot center"></span>
+                            <span>Central Price</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="chart-wrapper">
+                    <div id="chartContainer"></div>
+                </div>
+            </div>
+
+            <!-- RIGHT: GRID MATRIX & OPEN ORDERS TABBED -->
+            <div class="glass-panel" style="display: flex; flex-direction: column;">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <span>📋 Trạng Thái Lưới & Lệnh</span>
+                    </div>
+                    <div class="tab-controls">
+                        <button id="tabGrid" class="tab-btn active">Grid Matrix</button>
+                        <button id="tabOrders" class="tab-btn">Open Orders</button>
+                    </div>
+                </div>
+
+                <!-- Tab 1: Grid Matrix -->
+                <div id="gridMatrixView" class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Giá Mức</th>
+                                <th>Chiều</th>
+                                <th>Trạng Thái</th>
+                                <th>Số Lệnh</th>
+                            </tr>
+                        </thead>
+                        <tbody id="gridMatrixBody">
+                            <!-- Dynamic rendering -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Tab 2: Open Orders -->
+                <div id="openOrdersView" class="table-container" style="display: none;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>ID Lệnh</th>
+                                <th>Chiều</th>
+                                <th>Giá</th>
+                                <th>Khối Lượng</th>
+                                <th>Trạng Thái</th>
+                            </tr>
+                        </thead>
+                        <tbody id="openOrdersBody">
+                            <!-- Dynamic rendering -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- TERMINAL LOG FEED -->
+        <section class="terminal-panel glass-panel">
+            <div class="panel-header">
+                <div class="panel-title">
+                    <span>⚡ Nhật Ký Hoạt Động Thời Gian Thực (Live Activity Log)</span>
+                </div>
+            </div>
+            <div class="log-feed" id="logFeed">
+                <!-- Real-time log entries -->
+            </div>
+        </section>
+
+    </div>
+
+    <!-- Live Dashboard Script -->
+    <script src="/static/js/dashboard.js"></script>
+</body>
+</html>

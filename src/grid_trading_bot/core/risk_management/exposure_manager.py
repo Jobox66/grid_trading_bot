@@ -137,6 +137,18 @@ class ExposureManager:
         consecutive = self._count_consecutive_same_side(order_side)
         return consecutive >= self.rapid_fill_threshold
 
+    def pause_side(self, order_side: OrderSide, reason: str = "") -> None:
+        """Manually or externally pause order placement for a side (e.g. from Trend Filter)."""
+        if order_side not in self._paused_sides:
+            self.logger.warning(f"Pausing {order_side.value.upper()} orders. Reason: {reason}")
+            self._paused_sides.add(order_side)
+
+    def resume_side(self, order_side: OrderSide, reason: str = "") -> None:
+        """Resume order placement for a paused side."""
+        if order_side in self._paused_sides:
+            self.logger.info(f"Resuming {order_side.value.upper()} orders. Reason: {reason}")
+            self._paused_sides.discard(order_side)
+
     def get_size_adjustment_factor(
         self,
         crypto_balance: float,

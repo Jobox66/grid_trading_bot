@@ -154,7 +154,9 @@ class ConfigManager:
 
     # --- Entry Settings Accessor Methods ---
     def get_entry_settings(self):
-        return self.config.get("entry_settings", {})
+        if "entry_settings" in self.config:
+            return self.config["entry_settings"]
+        return self.get_grid_settings().get("entry_settings", {})
 
     def is_entry_enabled(self):
         settings = self.get_entry_settings()
@@ -167,6 +169,28 @@ class ConfigManager:
     def get_entry_price_offset_percent(self):
         settings = self.get_entry_settings()
         return settings.get("price_offset_percent", 0.0)
+
+    # --- Trend Filter Accessor Methods ---
+    def get_trend_filter_settings(self):
+        if "trend_filter" in self.config:
+            return self.config["trend_filter"]
+        return self.get_grid_settings().get("trend_filter", {})
+
+    def is_trend_filter_enabled(self):
+        settings = self.get_trend_filter_settings()
+        return settings.get("enabled", False)
+
+    def get_trend_filter_timeframe(self):
+        settings = self.get_trend_filter_settings()
+        return settings.get("timeframe", "1h")
+
+    def get_trend_filter_ema_fast(self):
+        settings = self.get_trend_filter_settings()
+        return settings.get("ema_fast", 20)
+
+    def get_trend_filter_ema_slow(self):
+        settings = self.get_trend_filter_settings()
+        return settings.get("ema_slow", 50)
 
     # --- Dynamic Grid Accessor Methods (Extended) ---
     def get_dynamic_grid_mode(self):

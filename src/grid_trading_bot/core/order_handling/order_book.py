@@ -30,8 +30,9 @@ class OrderBook:
             self.order_to_grid_map[order] = grid_level  # Store the grid level associated with this order
         else:
             self.non_grid_orders.append(order)  # This is a non-grid order like take profit or stop loss
-            
-        self._order_map[order.identifier] = order
+        order_id = getattr(order, "identifier", getattr(order, "id", None))
+        if order_id is not None:
+            self._order_map[str(order_id)] = order
 
     def get_buy_orders_with_grid(self) -> list[tuple[Order, GridLevel | None]]:
         return [(order, self.order_to_grid_map.get(order, None)) for order in self.buy_orders]
@@ -81,3 +82,17 @@ class OrderBook:
     def get_open_sell_orders(self) -> list[Order]:
         """Returns a list of all open sell orders."""
         return [order for order in self.sell_orders if order.is_open()]
+
+    def get_order(self, order_id: str) -> Order | None:
+        """Returns the order with the specified identifier, or None."""
+        return self._order_map.get(order_id)
+
+    def remove_order(self, order_id: str) -> None:
+        """Removes an order completely from the order book."""
+        if order := self._order_map.pop(order_id, None):
+            self._open_orders.discard(order)
+            if order in self.buy_orders:
+                self.buy_orders.remove(order)
+            if order in self.sell_orders:
+                self.sell_orders.remove(order)
+            self.order_to_grid_map.pop(order, None)

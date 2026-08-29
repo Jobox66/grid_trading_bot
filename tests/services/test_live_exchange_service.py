@@ -223,15 +223,19 @@ class TestLiveExchangeService:
 
     @patch("grid_trading_bot.core.services.live_exchange_service.getattr")
     @patch("grid_trading_bot.core.services.live_exchange_service.ccxtpro")
-    def test_fetch_ohlcv_not_implemented(self, mock_ccxtpro, mock_getattr, setup_env_vars, config_manager):
+    def test_fetch_ohlcv_ccxt(self, mock_ccxtpro, mock_getattr, setup_env_vars, config_manager):
         mock_exchange_instance = Mock()
+        mock_exchange_instance.fetch_ohlcv.return_value = [
+            [1700000000000, 50000.0, 50100.0, 49900.0, 50050.0, 100.0]
+        ]
         mock_ccxtpro.binance.return_value = mock_exchange_instance
         mock_getattr.return_value = mock_ccxtpro.binance
 
         service = LiveExchangeService(config_manager, is_paper_trading_activated=False)
-
-        with pytest.raises(NotImplementedError, match="fetch_ohlcv is not used in live or paper trading mode."):
-            service.fetch_ohlcv("BTC/USD", "1m", "start_date", "end_date")
+        df = service.fetch_ohlcv("BTC/USD", "1h", "2026-01-01", "2026-01-02")
+        assert not df.empty
+        assert "close" in df.columns
+        assert df["close"].iloc[0] == 50050.0
 
     @patch("grid_trading_bot.core.services.live_exchange_service.getattr")
     @patch("grid_trading_bot.core.services.live_exchange_service.ccxtpro")
@@ -508,3 +512,22 @@ class TestLiveExchangeService:
 
         with pytest.raises(DataFetchError, match="Network issue occurred while fetching order status: Network error"):
             await service.fetch_order("BTC/USD", "123")
+
+    @patch("grid_trading_bot.core.services.live_exchange_service.mt5")
+    def test_fetch_ohlcv_exness_mt5(self, mock_mt5, setup_env_vars):
+        config_manager = Mock(spec=ConfigManager)
+        config_manager.get_exchange_name.return_value = "exness"
+        config_manager.get_exness_credentials.return_value = {"login": 123, "password": "abc", "server": "def"}
+        mock_mt5.initialize.return_value = True
+
+        fake_rates = [
+            {"time": 1700000000, "open": 50000.0, "high": 50100.0, "low": 49900.0, "close": 50050.0, "tick_volume": 10}
+        ]
+        mock_mt5.copy_rates_from_pos.return_value = fake_rates
+        mock_mt5.TIMEFRAME_H1 = 16385
+
+        service = LiveExchangeService(config_manager, is_paper_trading_activated=False)
+        df = service.fetch_ohlcv("BTC/USD", "1h", "", "")
+        assert not df.empty
+        assert "close" in df.columns
+        assert df["close"].iloc[0] == 50050.0

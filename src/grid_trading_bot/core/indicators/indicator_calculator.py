@@ -104,3 +104,17 @@ class IndicatorCalculator:
         except Exception as e:
             self.logger.error(f"Error calculating SMA: {e}", exc_info=True)
             return None
+
+    def calculate_ema(self, df: pd.DataFrame, period: int = 50) -> float | None:
+        """
+        Calculate Exponential Moving Average (EMA).
+        """
+        try:
+            if df.empty or len(df) < period:
+                return None
+
+            ema = df['close'].ewm(span=period, adjust=False).mean()
+            return float(ema.iloc[-1])
+        except Exception as e:
+            self.logger.error(f"Error calculating EMA: {e}", exc_info=True)
+            return None

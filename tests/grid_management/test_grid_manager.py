@@ -237,3 +237,39 @@ class TestGridManager:
         grids, central_price = grid_manager._calculate_price_grids_and_central_price()
         np.testing.assert_array_almost_equal(grids, expected_grids, decimal=5)
         assert central_price == 1415.2622462249876
+
+    def test_trail_up_arithmetic(self, grid_manager):
+        grid_manager.initialize_grids_and_levels()
+        old_top = grid_manager.top_range
+        old_bottom = grid_manager.bottom_range
+        assert old_top == 2000
+        assert old_bottom == 1000
+
+        # Price rises to 2150 (exceeds top_range by 150)
+        # Arithmetic step for [1000, 2000] with 10 grids is 1000/9 = 111.11
+        # Shift steps = ceil(150 / 111.11) = 2 steps
+        obsolete_levels, new_levels = grid_manager.trail_up(2150)
+
+        assert grid_manager.top_range > old_top
+        assert grid_manager.bottom_range > old_bottom
+        assert len(obsolete_levels) > 0
+        assert len(new_levels) > 0
+        assert len(grid_manager.grid_levels) == 10
+        # Check all obsolete levels are below new bottom
+        for lvl in obsolete_levels:
+            assert lvl.price < grid_manager.bottom_range
+
+    def test_trail_up_geometric(self, config_manager):
+        config_manager.get_spacing_type.return_value = SpacingType.GEOMETRIC
+        config_manager.get_top_range.return_value = 2000
+        config_manager.get_bottom_range.return_value = 1000
+        grid_manager = GridManager(config_manager, StrategyType.SIMPLE_GRID)
+        grid_manager.initialize_grids_and_levels()
+
+        obsolete_levels, new_levels = grid_manager.trail_up(2200)
+
+        assert grid_manager.top_range > 2000
+        assert grid_manager.bottom_range > 1000
+        assert len(obsolete_levels) > 0
+        assert len(new_levels) > 0
+        assert len(grid_manager.grid_levels) == 10

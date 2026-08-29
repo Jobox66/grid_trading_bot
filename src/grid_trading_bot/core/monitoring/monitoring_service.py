@@ -43,7 +43,8 @@ class MonitoringService:
         self.is_running = False
         
         # Configuration
-        monitoring_config = self.config_manager.config.get("monitoring", {})
+        cfg = getattr(self.config_manager, "config", {})
+        monitoring_config = cfg.get("monitoring", {}) if isinstance(cfg, dict) else {}
         self.dashboard_enabled = monitoring_config.get("console_dashboard", {}).get("enabled", True)
         self.refresh_interval = monitoring_config.get("console_dashboard", {}).get("refresh_interval", 5)
         

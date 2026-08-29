@@ -1,26 +1,44 @@
-{
-  "python.testing.autoTestDiscoverOnSaveEnabled": true,
-  "python.testing.unittestEnabled": false,
-  "python.testing.pytestEnabled": true,
-  "python.testing.pytestArgs": ["tests"],
-  "python.defaultInterpreterPath": "./.venv/bin/python",
-
-  "python.analysis.autoImportCompletions": true,
-  "editor.codeActionsOnSave": {
-    "source.fixAll": "explicit"
-  },
-  "editor.formatOnSave": true,
-  "editor.insertSpaces": true,
-  "editor.tabSize": 2,
-  "editor.detectIndentation": false,
-  "editor.rulers": [120],
-  "[python]": {
-    "editor.defaultFormatter": "charliermarsh.ruff",
-    "editor.tabSize": 4
-  },
-  "files.watcherExclude": {
-    "**/.venv/**": true,
-    "**/__pycache__/**": true,
-    "**/.pytest_cache/**": true
-  }
+﻿{
+    "python.testing.autoTestDiscoverOnSaveEnabled":  true,
+    "python.testing.unittestEnabled":  false,
+    "python.testing.pytestEnabled":  true,
+    "python.testing.pytestArgs":  [
+                                      "tests"
+                                  ],
+    "python.defaultInterpreterPath":  "${workspaceFolder}/.venv/Scripts/python.exe",
+    "terminal.integrated.defaultProfile.windows":  "Command Prompt",
+    "terminal.integrated.profiles.windows":  {
+                                                 "Command Prompt":  {
+                                                                        "path":  [
+                                                                                     "${env:windir}\\Sysnative\\cmd.exe",
+                                                                                     "${env:windir}\\System32\\cmd.exe"
+                                                                                 ],
+                                                                        "args":  [
+                                                                                     "/K",
+                                                                                     "if exist .venv\\Scripts\\activate.bat (call .venv\\Scripts\\activate.bat) else if exist venv\\Scripts\\activate.bat (call venv\\Scripts\\activate.bat) else if exist env\\Scripts\\activate.bat (call env\\Scripts\\activate.bat)"
+                                                                                 ],
+                                                                        "icon":  "terminal-cmd"
+                                                                    }
+                                             },
+    "python.terminal.activateEnvironment":  true,
+    "python.analysis.autoImportCompletions":  true,
+    "editor.codeActionsOnSave":  {
+                                     "source.fixAll":  "explicit"
+                                 },
+    "editor.formatOnSave":  true,
+    "editor.insertSpaces":  true,
+    "editor.tabSize":  2,
+    "editor.detectIndentation":  false,
+    "editor.rulers":  [
+                          120
+                      ],
+    "[python]":  {
+                     "editor.defaultFormatter":  "charliermarsh.ruff",
+                     "editor.tabSize":  4
+                 },
+    "files.watcherExclude":  {
+                                 "**/.venv/**":  true,
+                                 "**/__pycache__/**":  true,
+                                 "**/.pytest_cache/**":  true
+                             }
 }

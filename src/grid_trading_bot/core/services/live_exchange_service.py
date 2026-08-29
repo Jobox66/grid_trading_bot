@@ -608,4 +608,55 @@ class LiveExchangeService(ExchangeInterface):
         start_date: str,
         end_date: str,
     ) -> pd.DataFrame:
-        raise NotImplementedError("fetch_ohlcv is not used in live or paper trading mode.")
+        """
+        Fetches historical/recent OHLCV data.
+        For Exness / MT5: Fetches rates via MT5 copy_rates_from_pos.
+        For CCXT exchanges: Fetches OHLCV using sync CCXT REST API.
+        """
+        if self.exchange_name == "exness":
+            if mt5 is None:
+                raise DataFetchError("MetaTrader5 package is not available.")
+
+            normalized_pair = pair.replace("/", "")
+            tf_map = {
+                "1m": mt5.TIMEFRAME_M1,
+                "5m": mt5.TIMEFRAME_M5,
+                "15m": mt5.TIMEFRAME_M15,
+                "30m": mt5.TIMEFRAME_M30,
+                "1h": mt5.TIMEFRAME_H1,
+                "4h": mt5.TIMEFRAME_H4,
+                "1d": mt5.TIMEFRAME_D1,
+                "1w": mt5.TIMEFRAME_W1,
+            }
+            mt5_tf = tf_map.get(timeframe, mt5.TIMEFRAME_H1)
+
+            rates = mt5.copy_rates_from_pos(normalized_pair, mt5_tf, 0, 100)
+            if rates is None or len(rates) == 0:
+                self.logger.warning(f"MT5: Failed to fetch OHLCV for {normalized_pair}. Error: {mt5.last_error()}")
+                return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"])
+
+            df = pd.DataFrame(rates)
+            df.rename(columns={"time": "timestamp", "tick_volume": "volume"}, inplace=True)
+            df["timestamp"] = pd.to_datetime(df["timestamp"], unit="s")
+            return df[["timestamp", "open", "high", "low", "close", "volume"]]
+
+        # CCXT Fallback
+        try:
+            import ccxt
+            exchange_class = getattr(ccxt, self.exchange_name, None)
+            if exchange_class:
+                sync_ex = exchange_class({
+                    "apiKey": self.api_key,
+                    "secret": self.secret_key,
+                    "enableRateLimit": True,
+                })
+                if self.is_paper_trading_activated:
+                    self._enable_sandbox_mode(sync_ex)
+                raw_ohlcv = sync_ex.fetch_ohlcv(pair, timeframe=timeframe, limit=100)
+                df = pd.DataFrame(raw_ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
+                df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
+                return df
+        except Exception as e:
+            self.logger.error(f"Error fetching OHLCV via CCXT: {e}")
+
+        return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"])
