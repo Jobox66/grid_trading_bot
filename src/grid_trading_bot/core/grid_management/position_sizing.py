@@ -1,5 +1,5 @@
-import logging
 from enum import Enum
+import logging
 
 
 class PositionSizingType(Enum):
@@ -15,7 +15,7 @@ class PositionSizingType(Enum):
         except ValueError:
             valid = [e.value for e in cls]
             msg = f"Invalid position sizing type: '{value}'. Valid: {valid}"
-            raise ValueError(msg)
+            raise ValueError(msg) from None
 
 
 class PositionSizer:
@@ -83,19 +83,19 @@ class PositionSizer:
 
         if self.sizing_type == PositionSizingType.MARTINGALE:
             # Increase size for levels farther from center
-            scaled = base_size * (self.multiplier ** grid_index)
+            scaled = base_size * (self.multiplier**grid_index)
             self.logger.debug(
                 f"Martingale sizing: index={grid_index}, base={base_size:.8f}, "
-                f"scaled={scaled:.8f} (x{self.multiplier ** grid_index:.2f})"
+                f"scaled={scaled:.8f} (x{self.multiplier**grid_index:.2f})"
             )
             return scaled
 
         if self.sizing_type == PositionSizingType.ANTI_MARTINGALE:
             # Decrease size for levels farther from center
-            scaled = base_size / (self.multiplier ** grid_index)
+            scaled = base_size / (self.multiplier**grid_index)
             self.logger.debug(
                 f"Anti-martingale sizing: index={grid_index}, base={base_size:.8f}, "
-                f"scaled={scaled:.8f} (x{1 / self.multiplier ** grid_index:.2f})"
+                f"scaled={scaled:.8f} (x{1 / self.multiplier**grid_index:.2f})"
             )
             return scaled
 
@@ -103,7 +103,7 @@ class PositionSizer:
             # Adjust base size by volatility scalar
             # Clamp the scalar between min and max multipliers
             final_scalar = max(self.min_lot_multiplier, min(volatility_scalar, self.max_lot_multiplier))
-            
+
             scaled = base_size * final_scalar
             self.logger.info(
                 f"Dynamic Volatility sizing: base={base_size:.8f}, raw_scalar={volatility_scalar:.2f}, "
@@ -136,8 +136,4 @@ class PositionSizer:
             )
             sizing_type = PositionSizingType.EQUAL
 
-        return cls(
-            sizing_type=sizing_type,
-            multiplier=multiplier,
-            volatility_settings=volatility_settings
-        )
+        return cls(sizing_type=sizing_type, multiplier=multiplier, volatility_settings=volatility_settings)

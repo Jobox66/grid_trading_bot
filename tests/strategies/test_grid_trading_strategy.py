@@ -105,9 +105,9 @@ class TestGridTradingStrategy:
 
         # Verify `listen_to_ticker_updates` was called with the correct parameters
         assert actual_call_args[0][0] == strategy.trading_pair, "Expected the trading pair to be passed."
-        assert (
-            actual_call_args[0][2] == strategy.TICKER_REFRESH_INTERVAL
-        ), "Expected the correct ticker refresh interval."
+        assert actual_call_args[0][2] == strategy.TICKER_REFRESH_INTERVAL, (
+            "Expected the correct ticker refresh interval."
+        )
         assert callable(actual_callback), "Expected a callable callback for on_ticker_update."
 
     @pytest.mark.asyncio

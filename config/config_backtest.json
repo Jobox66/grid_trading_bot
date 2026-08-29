@@ -1,0 +1,81 @@
+{
+  "exchange": {
+    "name": "binance",
+    "trading_fee": 0.001,
+    "trading_mode": "backtest"
+  },
+  "pair": {
+    "base_currency": "BTC",
+    "quote_currency": "USDT"
+  },
+  "trading_settings": {
+    "timeframe": "1h",
+    "period": {
+      "start_date": "2024-10-01T00:00:00Z",
+      "end_date": "2024-11-01T00:00:00Z"
+    },
+    "initial_balance": 10000
+  },
+  "grid_strategy": {
+    "type": "simple_grid",
+    "spacing": "arithmetic",
+    "num_grids": 12,
+    "range": {
+      "top": 72000,
+      "bottom": 59000
+    },
+    "entry_settings": {
+      "enabled": false,
+      "mode": "immediate",
+      "price_offset_percent": 0.0
+    },
+    "dynamic_grid": {
+      "enabled": false,
+      "mode": "trailing_up",
+      "reset_trigger_threshold": 0.0,
+      "range_width_percent": 0.15
+    },
+    "position_sizing": {
+      "type": "equal",
+      "multiplier": 1.0
+    },
+    "trend_filter": {
+      "enabled": false,
+      "timeframe": "1h",
+      "ema_fast": 20,
+      "ema_slow": 50,
+      "action": "pause_counter_trend"
+    }
+  },
+  "risk_management": {
+    "take_profit": {
+      "enabled": false,
+      "threshold": 90000
+    },
+    "stop_loss": {
+      "enabled": false,
+      "threshold": 45000
+    },
+    "exposure_control": {
+      "enabled": false,
+      "max_exposure_ratio": 0.8,
+      "rapid_fill_threshold": 5,
+      "rapid_fill_window_seconds": 60,
+      "action": "pause_side"
+    }
+  },
+  "logging": {
+    "log_level": "INFO",
+    "log_to_file": false
+  },
+  "monitoring": {
+    "console_dashboard": {
+      "enabled": false,
+      "refresh_interval": 5
+    },
+    "notifications": {
+      "enabled": false,
+      "health_report_interval_minutes": 60
+    }
+  }
+}

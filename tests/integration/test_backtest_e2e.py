@@ -88,9 +88,9 @@ async def test_backtest_balance_coherence(strategy_type, spacing, run_backtest_b
     reported_final = float(summary["Final Balance (Fiat)"].split()[0])
     final_price = bot.strategy.close_prices[-1]
     computed_total = bt.get_total_balance_value(final_price)
-    assert (
-        abs(computed_total - reported_final) < 0.02
-    ), f"Balance mismatch: tracker says {computed_total:.4f}, summary says {reported_final:.4f}"
+    assert abs(computed_total - reported_final) < 0.02, (
+        f"Balance mismatch: tracker says {computed_total:.4f}, summary says {reported_final:.4f}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -124,14 +124,14 @@ async def test_backtest_grid_cycle_integrity(strategy_type, spacing, run_backtes
         assert level.state in valid_states, f"Grid level {price} in invalid state: {level.state.name}"
 
         if level.state == GridCycleState.WAITING_FOR_BUY_FILL:
-            assert (
-                price in open_buy_prices
-            ), f"Grid level {price} is WAITING_FOR_BUY_FILL but no open buy order exists at that price"
+            assert price in open_buy_prices, (
+                f"Grid level {price} is WAITING_FOR_BUY_FILL but no open buy order exists at that price"
+            )
 
         if level.state == GridCycleState.WAITING_FOR_SELL_FILL:
-            assert (
-                price in open_sell_prices
-            ), f"Grid level {price} is WAITING_FOR_SELL_FILL but no open sell order exists at that price"
+            assert price in open_sell_prices, (
+                f"Grid level {price} is WAITING_FOR_SELL_FILL but no open sell order exists at that price"
+            )
 
     # Every filled buy should have had a corresponding sell placed (or the level is ready to sell)
     filled_buys = [o for o in order_book.get_all_buy_orders() if o.is_filled()]
@@ -139,9 +139,9 @@ async def test_backtest_grid_cycle_integrity(strategy_type, spacing, run_backtes
         grid_level = order_book.get_grid_level_for_order(buy_order)
         if grid_level is None:
             continue  # initial purchase or non-grid order
-        assert (
-            grid_level.state != GridCycleState.READY_TO_BUY
-        ), f"Buy filled at {grid_level.price} but level reverted to READY_TO_BUY without sell cycle"
+        assert grid_level.state != GridCycleState.READY_TO_BUY, (
+            f"Buy filled at {grid_level.price} but level reverted to READY_TO_BUY without sell cycle"
+        )
 
 
 # ---------------------------------------------------------------------------

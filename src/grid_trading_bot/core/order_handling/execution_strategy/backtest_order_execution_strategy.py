@@ -13,7 +13,9 @@ class BacktestOrderExecutionStrategy(OrderExecutionStrategyInterface):
         price: float,
     ) -> Order | None:
         order_id = f"backtest-{int(time.time())}"
-        timestamp = int(time.time() * 1000)
+        # Seconds, not milliseconds: Order.format_last_trade_timestamp() reads this
+        # with unit="s", and OrderSimulator propagates it to last_trade_timestamp.
+        timestamp = int(time.time())
         return Order(
             identifier=order_id,
             status=OrderStatus.OPEN,
@@ -37,7 +39,10 @@ class BacktestOrderExecutionStrategy(OrderExecutionStrategyInterface):
         pair: str,
         quantity: float,
         price: float,
+        stop_loss: float | None = None,
     ) -> Order | None:
+        # stop_loss is accepted for interface parity; backtest fills are driven by
+        # OrderSimulator crossing grid levels, so broker-side SL is not simulated.
         order_id = f"backtest-{int(time.time())}"
         return Order(
             identifier=order_id,

@@ -1,8 +1,8 @@
 # 📖 TÀI LIỆU TOÀN DIỆN VỀ DỰ ÁN GRID TRADING BOT
-**Dự án:** Grid Trading Bot (Crypto & Exness / MT5)  
-**Ngôn ngữ:** Python 3.12+ | **Quản lý gói:** `uv` / `pip`  
-**Ngày lập tài liệu:** 29/08/2026  
-**Trạng thái hiện tại:** Đang vận hành thử nghiệm Live/Paper trên Exness MT5 và Backtest trên Crypto  
+**Dự án:** Grid Trading Bot (Crypto & Exness / MT5)
+**Ngôn ngữ:** Python 3.12+ | **Quản lý gói:** `uv` / `pip`
+**Ngày lập tài liệu:** 29/08/2026 · **Cập nhật sau rà soát mã nguồn:** 29/08/2026
+**Trạng thái hiện tại:** Chạy được end-to-end (backtest đã kiểm chứng thực tế). Live/Paper trên Exness MT5 cần đọc [CODEBASE_AUDIT.md](CODEBASE_AUDIT.md) trước khi vào tiền thật
 
 ---
 
@@ -68,7 +68,7 @@ grid_trading_bot/
 flowchart TD
     CLI([CLI: grid_trading_bot run]) --> ConfigMgr[ConfigManager & ConfigValidator]
     ConfigMgr --> Bot[GridTradingBot Orchestrator]
-    
+
     subgraph Core Components
         Bot --> EventBus[EventBus (Pub/Sub Engine)]
         Bot --> Strategy[GridTradingStrategy]
@@ -111,7 +111,7 @@ flowchart TD
 - **`HealthCheck`:** Định kỳ kiểm tra kết nối với sàn và trạng thái chiến lược, tự động bắn thông báo khẩn cấp nếu phát hiện rớt mạng.
 
 ### 3.2. Quản lý lưới (`core/grid_management/`)
-- **`GridManager`:** 
+- **`GridManager`:**
   - Tính toán phân bổ giá lưới theo 2 thuật toán:
     - `Arithmetic`: Khoảng cách giá giữa các tầng là cố định (phù hợp biên độ hẹp).
     - `Geometric`: Tỷ lệ phần trăm giữa các tầng là cố định (phù hợp biên độ rộng).
@@ -123,7 +123,7 @@ flowchart TD
   - `DYNAMIC_VOLATILITY`: Co giãn khối lượng dựa trên ATR (biến động thị trường cao thì giảm size để tránh rủi ro, biến động thấp thì tăng size).
 
 ### 3.3. Quản lý lệnh & Tài khoản (`core/order_handling/`)
-- **`OrderManager`:** 
+- **`OrderManager`:**
   - Quản lý quá trình mua khởi điểm (Initial purchase: mua 50% crypto để sẵn sàng bán các tầng trên).
   - Tự động bắt sự kiện khớp lệnh `ORDER_FILLED`:
     - Khớp lệnh Mua: Đặt ngay lệnh Bán tại tầng trên tương ứng.
@@ -158,10 +158,14 @@ flowchart TD
 | **Arithmetic / Geometric Spacing** | ✅ Hoàn thiện | Chia bước giá theo số tiền cố định hoặc theo tỷ lệ %. |
 | **Sync MT5 Orders & Positions** | ✅ Hoàn thiện | Tự quét lệnh đang mở và vị thế trên MT5 khi khởi động bot. |
 | **Trailing Stop Loss & Take Profit** | ✅ Hoàn thiện | Quản trị rủi ro trượt theo đỉnh giá mới. |
-| **Dynamic Position Sizing (Martingale / ATR)** | 🟡 Tương đối | Logic tính toán đã có, nhưng phần live ATR đang bị vướng hàm `fetch_ohlcv`. |
-| **Relative Limit Start (Safe Entry)** | 🟡 Dở dang | Logic đã có trong `GridTradingStrategy`, nhưng config trong JSON bị sai đường dẫn. |
-| **Trailing Grid (Dynamic Grid Reset)** | 🟡 Dở dang | Đã có cơ chế reset toàn bộ lưới khi vượt đỉnh, chưa có cơ chế trượt tịnh tiến êm dịu (Smooth Trailing). |
-| **Console Dashboard (Rich)** | 🟡 Đang tạm tắt | Đã code xong giao diện bảng biểu Rich, nhưng dòng kích hoạt trong code đang bị comment out. |
+| **Dynamic Position Sizing (Martingale / ATR)** | ✅ Hoàn thiện | `fetch_ohlcv` cho MT5 đã hiện thực, ATR tính được trên live. |
+| **Relative Limit Start (Safe Entry)** | ✅ Hoàn thiện | `get_entry_settings()` đọc được cả root lẫn lồng trong `grid_strategy`. |
+| **Trailing Grid (Dynamic Grid Reset)** | ✅ Hoàn thiện | `GridManager.trail_up()` dịch tịnh tiến, giữ nguyên các tầng đang có vị thế. |
+| **Console Dashboard (Rich)** | ✅ Hoàn thiện | Điều khiển bằng `monitoring.console_dashboard.enabled`. |
+| **Web Dashboard (FastAPI)** | ✅ Hoàn thiện | Bật bằng `--web`. Khi chưa gắn bot hiển thị `WAITING_FOR_BOT`, không bịa số liệu. |
+| **Trailing SL/TP** | ✅ Hoàn thiện | Accessor đọc được cả layout phẳng lẫn lồng `trailing.{...}`; validator chặn cấu hình không thể kích hoạt. |
+| **Đồng bộ vị thế MT5 → GridLevel** | 🟡 Dở dang | Vị thế đã vào đúng `BalanceTracker`, nhưng chưa được gán vào `GridLevel` để tự dựng lệnh chốt lời. |
+| **Close All Positions (nút trên dashboard)** | ⬜ Chưa có | Chỉ mới có Pause / Resume / Stop. |
 
 ---
 
@@ -172,29 +176,48 @@ flowchart TD
 2. **Hệ thống Test phong phú:** Có đầy đủ Unit test và E2E Integration test với snapshot testing, đảm bảo không bị regression bug khi nâng cấp.
 3. **Tính thích ứng cao:** Tích hợp thành công cả Crypto thuần (CCXT) lẫn Forex/CFDs (MT5 Exness), mở ra tiềm năng giao dịch nhiều lớp tài sản (Vàng, Dầu, Cổ phiếu, Tiền tệ, Crypto).
 
-### 5.2. Các lỗi kỹ thuật và điểm bất cập đang tồn tại
-1. ⚠️ **Lệch cấu hình `entry_settings` giữa Code và JSON:**
-   - Trong `config/config.json`, trường `entry_settings` nằm lồng bên trong `"grid_strategy"`.
-   - Nhưng trong `config_manager.py:157`, hàm `get_entry_settings()` lại đọc `self.config.get("entry_settings", {})` (tìm ở root JSON).
-   - **Hậu quả:** Bot không bao giờ kích hoạt chế độ Safe Entry (chờ giá hồi 1% mới mua) mà chạy theo mặc định.
-2. ⚠️ **Hàm `fetch_ohlcv` bị lỗi `NotImplementedError` trên Live:**
-   - `LiveExchangeService.fetch_ohlcv` đang raise `NotImplementedError("fetch_ohlcv is not used in live or paper trading mode.")`.
-   - Nhưng khi bật `position_sizing: "dynamic_volatility"`, `OrderManager._calculate_volatility_scalar()` lại gọi `exchange_service.fetch_ohlcv(...)`.
-   - **Hậu quả:** Hàm tính toán ATR luôn bị crash exception và fallback về tỷ lệ mặc định `1.0` (mất tác dụng tính size theo biến động).
-3. ⚠️ **Console Dashboard đang bị comment:**
-   - Tại `src/grid_trading_bot/core/bot_management/grid_trading_bot.py:289-290`:
-     ```python
-     # self.monitoring_service.start()
-     self.logger.info("Dashboard disabled for debugging.")
-     ```
-   - Người dùng khởi động bot sẽ không thấy bảng giao diện giám sát Rich trực quan mà chỉ thấy log dạng text.
-4. ⚠️ **Đồng bộ vị thế MT5 chưa đưa vào chu kỳ lưới (Cycle):**
-   - Khi bot khởi động, nó lấy danh sách positions từ MT5 và cộng dồn số lượng vào `BalanceTracker.crypto_balance`.
-   - Tuy nhiên, các vị thế này chưa được gán vào `GridLevel` tương ứng. Do đó, bot có thể coi như chưa có lệnh bán đối ứng được setup sẵn cho các lô hàng đã mua từ trước.
-5. ⚠️ **Hạn chế của `Dynamic Grid Reset` hiện tại:**
-   - Khi giá vượt đỉnh `top_range`, bot hủy tất cả các lệnh cũ và đặt lại toàn bộ lưới mới quanh giá hiện tại. Cách làm này có thể làm đứt gãy các chu kỳ đang chờ chốt lời hoặc bỏ phí các tầng giá tốt.
+### 5.2. Các lỗi kỹ thuật — trạng thái sau đợt rà soát
 
----
+> Toàn bộ mục này đã được kiểm chứng lại bằng cách chạy thật (pytest, ruff, backtest end-to-end)
+> và tái lập từng lỗi bằng script riêng. Chi tiết đầy đủ kèm `file:line` nằm trong
+> [CODEBASE_AUDIT.md](CODEBASE_AUDIT.md).
+
+#### ✅ Đã khắc phục
+
+| Lỗi | Ghi chú |
+|---|---|
+| Lệch cấu hình `entry_settings` | `get_entry_settings()` đọc được cả root lẫn lồng |
+| `fetch_ohlcv` ném `NotImplementedError` trên MT5 | Đã dùng `mt5.copy_rates_from_pos` với ánh xạ timeframe đầy đủ |
+| Console Dashboard bị comment cứng | Nay do `monitoring.console_dashboard.enabled` quyết định |
+| `Dynamic Grid Reset` hủy sạch lưới | `trail_up()` dịch tịnh tiến, giữ tầng đang có vị thế |
+| `rich` / `fastapi` / `uvicorn` chưa khai báo phụ thuộc | Đã thêm vào `pyproject.toml` (`web` là extra riêng) |
+| `requires-python` mở → chọn Python 3.14 → `pandas` segfault | Đã chặn `<3.14` và thêm `.python-version` |
+| CLI `run` thiếu option `--profile` → `TypeError` khi khởi động | Đã thêm decorator |
+| `NotificationType` bị che biến trong `perform_initial_purchase` | Lệnh mua khởi điểm nay được ghi nhận đúng vào `BalanceTracker` |
+| `execute_limit_order()` thiếu `stop_loss` ở ABC + bản backtest | Trước đó làm **mọi lệnh lưới** thất bại |
+| `BalanceTracker` thiếu `release_reserved_fiat/crypto` | Huỷ lệnh nay giải phóng ký quỹ và xoá khỏi `OrderBook` |
+| Backtest bị cắt còn 500 nến âm thầm | Đã truyền `limit=` và cảnh báo khi dữ liệu thiếu |
+| `crypto_balance +=` vào property chỉ đọc | Thay bằng `adopt_existing_position()` |
+| Trailing SL/TP lệch cấu hình → không bao giờ kích hoạt | Accessor đọc cả 2 layout + validator chặn cấu hình vô hiệu |
+| Web dashboard crash khi `--web`, nút Stop vô tác dụng | Đã phơi bày thuộc tính cần thiết trên `GridTradingBot`, Stop bắn `STOP_BOT` |
+| Dashboard hiển thị dữ liệu bịa khi chưa gắn bot | Nay báo `WAITING_FOR_BOT`; dữ liệu demo nằm sau cờ `--demo` và có nhãn |
+| 16 integration test skip 100% (thiếu CSV trong `data/` bị gitignore) | Đã commit fixture `tests/fixtures/SOL_USDT_1m_2024-08.csv` |
+| Unit test gọi mạng thật tới Binance | Đã stub `ExchangeServiceFactory` |
+| 535 lỗi ruff, `print("DEBUG: ...")` lộ số tài khoản MT5 | Lint sạch; log debug về đúng mức `logger.debug` |
+
+#### 🟡 Còn tồn tại
+
+1. **Vị thế MT5 chưa vào chu kỳ lưới.** Khi khởi động, các vị thế đang mở được cộng đúng vào
+   `BalanceTracker`, nhưng chưa gán vào `GridLevel` tương ứng, nên bot không tự dựng lệnh chốt lời
+   cho các lô hàng đã mua từ trước. Đây là phần còn lại của Task 1.6.
+2. **`_on_order_cancelled` chưa hiện thực.** Khi một lệnh bị sàn huỷ ngoài ý muốn, bot chỉ ghi log
+   cảnh báo chứ chưa đặt lại lệnh thay thế.
+3. **Nút "Close All Positions" trên Web Dashboard chưa có.** Hiện chỉ có Pause / Resume / Stop.
+4. **`OrderManager._initialize_buy_orders` được gọi từ bên ngoài** (trong
+   `_handle_trailing_grid_shift`) — hoạt động đúng nhưng vi phạm đóng gói, nên tách thành API công khai.
+5. **`ExchangeInterface` chưa khai báo `fetch_open_orders` / `fetch_positions`** dù `GridTradingBot`
+   gọi chúng. Bản backtest không có hai hàm này (được bảo vệ bằng kiểm tra `trading_mode`), nhưng
+   đây chính là dạng interface drift đã từng gây ra lỗi lệnh lưới.
 
 ## 6. ĐỀ XUẤT & LỘ TRÌNH NÂNG CẤP TIẾP THEO (ROADMAP)
 

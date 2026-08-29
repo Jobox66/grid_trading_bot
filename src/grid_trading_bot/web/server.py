@@ -13,7 +13,8 @@ from grid_trading_bot.web.state_bridge import global_state_bridge
 class WebServerRunner:
     """Manages the lifecycle of the Uvicorn FastAPI web server."""
 
-    def __init__(self, host: str = "0.0.0.0", port: int = 8000):
+    def __init__(self, host: str = "127.0.0.1", port: int = 8000, demo: bool = False):
+        self.demo = demo
         self.host = host
         self.port = port
         self.server: uvicorn.Server | None = None
@@ -22,6 +23,7 @@ class WebServerRunner:
 
     async def start(self, bot: Any = None) -> None:
         """Starts the web server in an asyncio background task."""
+        global_state_bridge.demo_mode = self.demo
         if bot:
             global_state_bridge.set_bot(bot)
 
@@ -50,11 +52,13 @@ def run_standalone():
     import argparse
 
     parser = argparse.ArgumentParser(description="Grid Trading Bot Web Dashboard")
-    parser.add_argument("--host", type=str, default="0.0.0.0", help="Host address (default: 0.0.0.0)")
+    parser.add_argument("--host", type=str, default="127.0.0.1", help="Host address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Port number (default: 8000)")
+    parser.add_argument("--demo", action="store_true", help="Serve synthetic demo data (clearly labelled).")
     args = parser.parse_args()
+    global_state_bridge.demo_mode = args.demo
 
-    print(f"Launching Grid Trading Bot Dashboard on http://{args.host}:{args.port}")
+    print(f"Launching Grid Trading Bot Dashboard on http://{args.host}:{args.port}")  # noqa: T201 - standalone CLI output
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 

@@ -1,31 +1,29 @@
 import json
 import os
 import sys
-import MetaTrader5 as mt5
+
 from dotenv import load_dotenv
+import MetaTrader5 as mt5
 
 # Add project root to path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
 
 def check_mt5_data():
     load_dotenv()
     try:
         # Load config directly to avoid ConfigManager dependencies
-        with open("config/config.json", "r") as f:
+        with open("config/config.json") as f:
             config = json.load(f)
-            
+
         creds = {
             "login": int(os.getenv("EXNESS_LOGIN", 0)),
             "password": os.getenv("EXNESS_PASSWORD"),
             "server": os.getenv("EXNESS_SERVER"),
         }
-        
+
         # Initialize MT5
-        if not mt5.initialize(
-            login=creds["login"],
-            password=creds["password"],
-            server=creds["server"]
-        ):
+        if not mt5.initialize(login=creds["login"], password=creds["password"], server=creds["server"]):
             print(f"MT5 Init failed: {mt5.last_error()}")
             return
 
@@ -40,7 +38,7 @@ def check_mt5_data():
         print(f"POSITION_TYPE_BUY: {mt5.POSITION_TYPE_BUY}")
         print(f"POSITION_TYPE_SELL: {mt5.POSITION_TYPE_SELL}")
         print("-" * 30)
-        
+
         # Check Symbol
         symbol = "BTCUSD"
         symbol_info = mt5.symbol_info(symbol)
@@ -51,9 +49,9 @@ def check_mt5_data():
             btc_symbols = [s.name for s in symbols if "BTC" in s.name and "USD" in s.name]
             print(f"Available BTC pairs: {btc_symbols}")
             symbol = btc_symbols[0] if btc_symbols else symbol
-        
+
         print(f"Using Symbol: {symbol}")
-        
+
         # Check Positions (Active trades)
         positions = mt5.positions_get(symbol=symbol)
         if positions is None:
@@ -79,17 +77,19 @@ def check_mt5_data():
                     mt5.ORDER_TYPE_BUY_LIMIT: "BUY LIMIT",
                     mt5.ORDER_TYPE_SELL_LIMIT: "SELL LIMIT",
                     mt5.ORDER_TYPE_BUY_STOP: "BUY STOP",
-                    mt5.ORDER_TYPE_SELL_STOP: "SELL STOP"
+                    mt5.ORDER_TYPE_SELL_STOP: "SELL STOP",
                 }
                 type_str = type_map.get(order.type, str(order.type))
                 print(f" - [{order.ticket}] {type_str} {order.volume_initial} @ {order.price_open}")
-                
+
         mt5.shutdown()
-        
+
     except Exception as e:
         print(f"Script Error: {e}")
         import traceback
+
         traceback.print_exc()
+
 
 if __name__ == "__main__":
     check_mt5_data()

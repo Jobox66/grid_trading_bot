@@ -44,7 +44,7 @@ Thay vì range cứng, grid sẽ **tự động trượt lên** khi giá tăng.
 ```json
 "entry_settings": {
   "enabled": true,
-  "mode": "relative_limit", 
+  "mode": "relative_limit",
   "price_offset_percent": 1.0 // Mua thấp hơn giá hiện tại 1%
 },
 "dynamic_grid": {

@@ -1,6 +1,6 @@
-import sys
 import io
 from pathlib import Path
+import sys
 
 # Ensure UTF-8 output on Windows console
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
@@ -14,7 +14,6 @@ import pandas as pd
 
 from grid_trading_bot.config.config_manager import ConfigManager
 from grid_trading_bot.config.config_validator import ConfigValidator
-from grid_trading_bot.core.domain.spacing_type import SpacingType
 from grid_trading_bot.core.domain.strategy_type import StrategyType
 from grid_trading_bot.core.grid_management.grid_manager import GridManager
 from grid_trading_bot.core.indicators.indicator_calculator import IndicatorCalculator
@@ -32,8 +31,12 @@ cfg_mgr = ConfigManager("config/config.json", ConfigValidator())
 print(f"  ✓ Exchange: {cfg_mgr.get_exchange_name()} ({cfg_mgr.get_trading_mode().value})")
 print(f"  ✓ Trading Pair: {cfg_mgr.get_trading_pair()}")
 print(f"  ✓ Strategy: {cfg_mgr.get_strategy_type().value} | Spacing: {cfg_mgr.get_spacing_type().value}")
-print(f"  ✓ Entry Settings: Enabled={cfg_mgr.is_entry_enabled()}, Mode={cfg_mgr.get_entry_mode()}, Offset={cfg_mgr.get_entry_price_offset_percent()}%")
-print(f"  ✓ Trend Filter: Enabled={cfg_mgr.is_trend_filter_enabled()}, Fast EMA={cfg_mgr.get_trend_filter_ema_fast()}, Slow EMA={cfg_mgr.get_trend_filter_ema_slow()}")
+print(
+    f"  ✓ Entry Settings: Enabled={cfg_mgr.is_entry_enabled()}, Mode={cfg_mgr.get_entry_mode()}, Offset={cfg_mgr.get_entry_price_offset_percent()}%"
+)
+print(
+    f"  ✓ Trend Filter: Enabled={cfg_mgr.is_trend_filter_enabled()}, Fast EMA={cfg_mgr.get_trend_filter_ema_fast()}, Slow EMA={cfg_mgr.get_trend_filter_ema_slow()}"
+)
 print("  --> ✅ PASS: Configuration & Validation working smoothly!")
 
 # 2. Test IndicatorCalculator (ATR, RSI, SMA, EMA)

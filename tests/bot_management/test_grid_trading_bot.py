@@ -48,15 +48,37 @@ class TestGridTradingBot:
         return Mock(spec=NotificationHandler)
 
     @pytest.fixture
-    def bot(self, config_manager, notification_handler, mock_event_bus):
-        return GridTradingBot(
-            config_path="config.json",
-            config_manager=config_manager,
-            notification_handler=notification_handler,
-            event_bus=mock_event_bus,
-            save_performance_results_path="results.json",
-            no_plot=True,
-        )
+    def stub_exchange_service(self):
+        """
+        Stubs the exchange service so unit tests never touch the network.
+
+        Without this the bot builds a real LiveExchangeService and run() issues live
+        Binance REST calls, which made this suite slow, network-dependent, and prone to
+        leaking unclosed aiohttp connectors.
+        """
+        service = MagicMock()
+        service.get_balance = AsyncMock(return_value={"free": {"USDT": 1000.0, "BTC": 0.0}})
+        service.fetch_open_orders = AsyncMock(return_value=[])
+        service.fetch_positions = AsyncMock(return_value=[])
+        service.get_exchange_status = AsyncMock(return_value={"status": "ok"})
+        service.close_connection = AsyncMock()
+        service.listen_to_ticker_updates = AsyncMock()
+        return service
+
+    @pytest.fixture
+    def bot(self, config_manager, notification_handler, mock_event_bus, stub_exchange_service):
+        with patch(
+            "grid_trading_bot.core.bot_management.grid_trading_bot.ExchangeServiceFactory.create_exchange_service",
+            return_value=stub_exchange_service,
+        ):
+            yield GridTradingBot(
+                config_path="config.json",
+                config_manager=config_manager,
+                notification_handler=notification_handler,
+                event_bus=mock_event_bus,
+                save_performance_results_path="results.json",
+                no_plot=True,
+            )
 
     @patch(
         "grid_trading_bot.core.bot_management.grid_trading_bot.ExchangeServiceFactory.create_exchange_service",

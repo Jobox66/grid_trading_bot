@@ -73,9 +73,12 @@ class BacktestExchangeService(ExchangeInterface):
             total_candles_needed = (until - since) // self._get_timeframe_in_ms(timeframe)
 
             if total_candles_needed > candles_per_request:
-                return self._fetch_ohlcv_in_chunks(pair, timeframe, since, until, candles_per_request)
+                df = self._fetch_ohlcv_in_chunks(pair, timeframe, since, until, candles_per_request)
             else:
-                return self._fetch_ohlcv_single_batch(pair, timeframe, since, until)
+                df = self._fetch_ohlcv_single_batch(pair, timeframe, since, until, candles_per_request)
+
+            self._warn_if_truncated(df, total_candles_needed, start_date, end_date)
+            return df
         except ccxt.NetworkError as e:
             raise DataFetchError(f"Network issue occurred while fetching OHLCV data: {e!s}") from e
         except ccxt.BaseError as e:
@@ -108,8 +111,13 @@ class BacktestExchangeService(ExchangeInterface):
         timeframe: str,
         since: int,
         until: int,
+        candles_per_request: int | None = None,
     ) -> pd.DataFrame:
-        ohlcv = self._fetch_with_retry(self.exchange.fetch_ohlcv, pair, timeframe, since)
+        # `limit` must be passed explicitly: without it the exchange applies its own
+        # default (500 on Binance), silently truncating any backtest window that needs
+        # more candles than that but fewer than the exchange maximum.
+        limit = candles_per_request or self._get_candle_limit()
+        ohlcv = self._fetch_with_retry(self.exchange.fetch_ohlcv, pair, timeframe, since, limit=limit)
         return self._format_ohlcv(ohlcv, until)
 
     def _fetch_ohlcv_in_chunks(
@@ -140,6 +148,31 @@ class BacktestExchangeService(ExchangeInterface):
         df.set_index("timestamp", inplace=True)
         until_timestamp = pd.to_datetime(until, unit="ms")
         return df[df.index <= until_timestamp]
+
+    def _warn_if_truncated(
+        self,
+        df: pd.DataFrame,
+        total_candles_needed: int,
+        start_date: str,
+        end_date: str,
+    ) -> None:
+        """
+        Logs a loud warning when the exchange returned materially fewer candles than the
+        configured period requires, so a shortened backtest is never mistaken for a full one.
+        """
+        if total_candles_needed <= 0 or df.empty:
+            return
+
+        coverage = len(df) / total_candles_needed
+        if coverage >= 0.99:
+            return
+
+        self.logger.warning(
+            f"OHLCV data is INCOMPLETE: requested {start_date} → {end_date} "
+            f"(~{total_candles_needed} candles) but received {len(df)} "
+            f"({coverage:.0%} coverage). Actual data spans {df.index[0]} → {df.index[-1]}. "
+            f"Backtest results below cover the SHORTER period only.",
+        )
 
     def _get_candle_limit(self) -> int:
         return CANDLE_LIMITS.get(self.exchange_name, 500)  # Default to 500 if not found

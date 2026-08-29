@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from grid_trading_bot.web.app import app
+from grid_trading_bot.web.state_bridge import global_state_bridge
 
 
 @pytest.fixture
@@ -42,11 +43,23 @@ def test_api_control(client):
     assert res_resume.json()["status"] == "RUNNING"
 
 
-def test_api_candles(client):
+def test_api_candles_empty_without_demo(client):
+    """No bot and no demo mode: return nothing rather than invented price history."""
+    global_state_bridge.demo_mode = False
     response = client.get("/api/candles")
     assert response.status_code == 200
-    data = response.json()
-    assert isinstance(data, list)
-    assert len(data) > 0
-    assert "open" in data[0]
-    assert "close" in data[0]
+    assert response.json() == []
+
+
+def test_api_candles_demo(client):
+    global_state_bridge.demo_mode = True
+    try:
+        response = client.get("/api/candles")
+        assert response.status_code == 200
+        data = response.json()
+        assert isinstance(data, list)
+        assert len(data) > 0
+        assert "open" in data[0]
+        assert "close" in data[0]
+    finally:
+        global_state_bridge.demo_mode = False

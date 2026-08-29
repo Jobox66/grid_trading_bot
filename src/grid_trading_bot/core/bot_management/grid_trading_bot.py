@@ -7,6 +7,7 @@ from grid_trading_bot.config.trading_mode import TradingMode
 from grid_trading_bot.core.bot_management.event_bus import EventBus, Events
 from grid_trading_bot.core.grid_management.grid_manager import GridManager
 from grid_trading_bot.core.grid_management.position_sizing import PositionSizer
+from grid_trading_bot.core.monitoring.monitoring_service import MonitoringService
 from grid_trading_bot.core.order_handling.balance_tracker import BalanceTracker
 from grid_trading_bot.core.order_handling.execution_strategy.order_execution_strategy_factory import (
     OrderExecutionStrategyFactory,
@@ -27,7 +28,6 @@ from grid_trading_bot.core.services.exceptions import (
 from grid_trading_bot.core.services.exchange_service_factory import ExchangeServiceFactory
 from grid_trading_bot.core.validation.order_validator import OrderValidator
 from grid_trading_bot.strategies.grid_trading_strategy import GridTradingStrategy
-from grid_trading_bot.core.monitoring.monitoring_service import MonitoringService
 from grid_trading_bot.strategies.plotter import Plotter
 from grid_trading_bot.strategies.trading_performance_analyzer import TradingPerformanceAnalyzer
 
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from grid_trading_bot.core.domain.strategy_type import StrategyType
 
 from .notification.notification_handler import NotificationHandler
+
 
 class GridTradingBot:
     def __init__(
@@ -64,6 +65,7 @@ class GridTradingBot:
                 trading_pair = f"{base_currency}{quote_currency}"
             else:
                 trading_pair = f"{base_currency}/{quote_currency}"
+            self.trading_pair = trading_pair
             strategy_type: StrategyType = self.config_manager.get_strategy_type()
             self.logger.info(
                 f"Starting Grid Trading Bot in {self.trading_mode.value} mode with strategy: {strategy_type.value}",
@@ -81,12 +83,16 @@ class GridTradingBot:
             trailing_stop_manager = TrailingStopManager(self.config_manager)
             exposure_manager = ExposureManager(self.config_manager)
 
+            self.exposure_manager = exposure_manager
+            self.trailing_stop_manager = trailing_stop_manager
+
             grid_manager = GridManager(self.config_manager, strategy_type, position_sizer=position_sizer)
+            self.grid_manager = grid_manager
             order_validator = OrderValidator()
             if self.config_manager.get_exchange_name() == "exness":
                 self.logger.info("Enabling Short Selling/Margin mode for Exness")
                 order_validator.set_allow_short_selling(True)
-            
+
             fee_calculator = FeeCalculator(self.config_manager)
 
             self.balance_tracker = BalanceTracker(
@@ -99,6 +105,7 @@ class GridTradingBot:
             if self.config_manager.get_exchange_name() == "exness":
                 self.balance_tracker.set_allow_short_selling(True)
             order_book = OrderBook()
+            self.order_book = order_book
 
             self.order_status_tracker = OrderStatusTracker(
                 order_book=order_book,
@@ -128,13 +135,14 @@ class GridTradingBot:
                 self.config_manager,
                 exposure_manager=exposure_manager,
             )
-        
+            self.order_manager = order_manager
+
             self.monitoring_service = MonitoringService(
                 balance_tracker=self.balance_tracker,
                 grid_manager=grid_manager,
                 order_manager=order_manager,
                 config_manager=self.config_manager,
-                notification_handler=self.notification_handler
+                notification_handler=self.notification_handler,
             )
 
             trading_performance_analyzer = TradingPerformanceAnalyzer(self.config_manager, order_book)
@@ -184,10 +192,10 @@ class GridTradingBot:
                 try:
                     # Sync Open Orders
                     self.logger.info("Syncing open orders from exchange...")
-                    open_orders_data = await self.exchange_service.fetch_open_orders(
-                        self.config_manager.get_trading_pair() # e.g. BTC/USD
-                    )
-                    
+                    # Sync the exact symbol this bot trades — not a separately
+                    # resolved one, which can drift apart from self.trading_pair.
+                    open_orders_data = await self.exchange_service.fetch_open_orders(self.trading_pair)
+
                     order_book = self.strategy.order_manager.order_book
                     count_orders = 0
                     for data in open_orders_data:
@@ -200,11 +208,11 @@ class GridTradingBot:
                             elif status_str == "closed":
                                 status = OrderStatus.FILLED
                             else:
-                                status = OrderStatus.UNKNOWN # Should be open given fetch_open_orders
+                                status = OrderStatus.UNKNOWN  # Should be open given fetch_open_orders
 
                             side_str = data.get("side", "").lower()
                             side = OrderSide(side_str)
-                            
+
                             type_str = data.get("type", "").lower()
                             order_type = OrderType(type_str)
 
@@ -226,74 +234,74 @@ class GridTradingBot:
                                 trades=[],
                                 fee=None,
                                 cost=None,
-                                info=data.get("info")
+                                info=data.get("info"),
                             )
                             order_book.add_order(order)
                             count_orders += 1
                         except Exception as e:
                             self.logger.warning(f"Failed to parse synced order {data.get('id')}: {e}")
-                    
+
                     self.logger.info(f"Successfully synced {count_orders} open orders from exchange.")
 
                     # Sync Active Positions (Holdings) for MT5/Margin
                     self.logger.info("Syncing active positions from exchange...")
-                    positions_data = await self.exchange_service.fetch_positions(
-                         self.config_manager.get_trading_pair()
-                    )
-                    
+                    positions_data = await self.exchange_service.fetch_positions(self.trading_pair)
+
                     count_positions = 0
                     total_position_size = 0.0
-                    
+
                     for pos_data in positions_data:
                         try:
                             # For now, we mainly need to update BalanceTracker to reflect we hold this asset.
-                            # Grid Strategy might not easily 'adopt' random positions into grid levels without more logic.
+                            # Grid levels are not reconstructed from these positions yet;
+                            # this only keeps the net position visible to the dashboard.
                             # But at least the Dashboard will show correct Net Position.
-                            
+
                             amount = float(pos_data["amount"])
                             if pos_data["side"] == "buy":
                                 total_position_size += amount
                             elif pos_data["side"] == "sell":
                                 total_position_size -= amount
-                                
+
                             count_positions += 1
-                            
+
                             # Optional: We could create 'FILLED' orders in OrderBook to represent these?
                             # For now, let's just update balance tracker's crypto balance.
-                            
+
                         except Exception as e:
-                             self.logger.warning(f"Failed to parse synced position {pos_data.get('id')}: {e}")
+                            self.logger.warning(f"Failed to parse synced position {pos_data.get('id')}: {e}")
 
                     if count_positions > 0:
                         self.logger.info(f"Found {count_positions} active positions. Updating crypto balance.")
-                        # Manually inject into balance_tracker
-                        # Note: This ADDS to whatever get_balance returned. 
-                        # If get_balance returned 0 (MT5), this is correct.
-                        # If get_balance returned total (Spot), this might double count?
-                        # For Exness/MT5, get_balance returns USD (quote), so crypto (base) is 0. 
-                        # So this is safe for Exness.
+                        # Adopt the net position into the bot's own accounting.
+                        # Safe for Exness/MT5 only: there get_balance() reports the quote
+                        # currency (USD) so the base balance starts at 0. On spot exchanges
+                        # the base balance is already included and this would double count.
                         if self.config_manager.get_exchange_name() == "exness":
-                             self.balance_tracker.crypto_balance += total_position_size
-                             self.logger.info(f"Updated Crypto Balance to: {self.balance_tracker.crypto_balance}")
+                            await self.balance_tracker.adopt_existing_position(total_position_size)
 
                     self.logger.info(f"Successfully synced {count_positions} active positions.")
-                    
+
                 except Exception as e:
                     self.logger.error(f"Failed to sync state from exchange: {e}", exc_info=True)
-            
-            print(f"DEBUG: Post-Sync Crypto Balance: {self.balance_tracker.crypto_balance}")
+
+                self.logger.info(f"Post-sync crypto balance: {self.balance_tracker.crypto_balance}")
 
             self.order_status_tracker.start_tracking()
             self.strategy.initialize_strategy()
-        
+
             cfg = getattr(self.config_manager, "config", {})
-            dashboard_enabled = cfg.get("monitoring", {}).get("console_dashboard", {}).get("enabled", False) if isinstance(cfg, dict) else False
+            dashboard_enabled = (
+                cfg.get("monitoring", {}).get("console_dashboard", {}).get("enabled", False)
+                if isinstance(cfg, dict)
+                else False
+            )
             if dashboard_enabled:
                 self.monitoring_service.start()
                 self.logger.info("Console Dashboard started.")
             else:
                 self.logger.info("Console Dashboard disabled via config.")
-        
+
             await self.strategy.run()
 
             if not self.no_plot:

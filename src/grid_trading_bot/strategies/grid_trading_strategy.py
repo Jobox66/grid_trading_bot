@@ -181,7 +181,9 @@ class GridTradingStrategy(TradingStrategyInterface):
                                 f"Offset: {offset_percent}%. Target: {entry_price_target:.2f}"
                             )
                         elif mode == "price_below":
-                            entry_price_target = float(self.config_manager.get_entry_settings().get("price", current_price))
+                            entry_price_target = float(
+                                self.config_manager.get_entry_settings().get("price", current_price)
+                            )
                             self.logger.info(f"Entry Mode: Price Below. Target: {entry_price_target:.2f}")
                         elif mode == "rsi_oversold":
                             self.logger.info(f"Entry Mode: RSI Oversold. Current: {current_price}. Waiting for dip...")
@@ -195,9 +197,13 @@ class GridTradingStrategy(TradingStrategyInterface):
                                 entry_condition_met = True
                         elif mode == "rsi_oversold":
                             try:
-                                exchange_service = getattr(self.order_manager.order_execution_strategy, "exchange_service", None)
+                                exchange_service = getattr(
+                                    self.order_manager.order_execution_strategy, "exchange_service", None
+                                )
                                 if exchange_service:
-                                    ohlcv = await asyncio.to_thread(exchange_service.fetch_ohlcv, self.trading_pair, "1h", "", "")
+                                    ohlcv = await asyncio.to_thread(
+                                        exchange_service.fetch_ohlcv, self.trading_pair, "1h", "", ""
+                                    )
                                     if ohlcv is not None and len(ohlcv) >= 15:
                                         rsi = self.order_manager.indicator_calculator.calculate_rsi(ohlcv, period=14)
                                         rsi_thresh = self.config_manager.get_entry_settings().get("rsi_threshold", 40)
@@ -219,9 +225,10 @@ class GridTradingStrategy(TradingStrategyInterface):
                 self.grid_manager.current_price = current_price
                 try:
                     from grid_trading_bot.web.state_bridge import global_state_bridge
+
                     global_state_bridge.update_price(current_price)
-                except Exception:
-                    pass
+                except Exception as e:  # dashboard is optional; never block trading on it
+                    self.logger.debug(f"Could not push price to web dashboard: {e}")
 
                 grid_orders_initialized = await self._initialize_grid_orders_once(
                     current_price,
@@ -247,17 +254,20 @@ class GridTradingStrategy(TradingStrategyInterface):
                         last_price = current_price
                         return
                     else:
-                        self.logger.warning(f"Price {current_price} is out of grid range, but dynamic grid is disabled.")
+                        self.logger.warning(
+                            f"Price {current_price} is out of grid range, but dynamic grid is disabled."
+                        )
 
                 # Check for exposure-triggered early reset
-                if self.exposure_manager and self.exposure_manager.should_trigger_early_reset():
-                    if self.config_manager.is_dynamic_grid_enabled():
-                        self.logger.warning(
-                            f"Exposure limit triggered early grid reset at price {current_price}."
-                        )
-                        await self._handle_dynamic_grid_reset(current_price)
-                        last_price = current_price
-                        return
+                if (
+                    self.exposure_manager
+                    and self.exposure_manager.should_trigger_early_reset()
+                    and self.config_manager.is_dynamic_grid_enabled()
+                ):
+                    self.logger.warning(f"Exposure limit triggered early grid reset at price {current_price}.")
+                    await self._handle_dynamic_grid_reset(current_price)
+                    last_price = current_price
+                    return
 
                 # Check exposure status for logging
                 if self.exposure_manager:
@@ -294,7 +304,7 @@ class GridTradingStrategy(TradingStrategyInterface):
         4. Initializes new grid orders.
         """
         self.logger.info(f"Price {current_price} triggered Dynamic Grid Reset.")
-        
+
         # 1. Cancel all open orders
         try:
             await self.order_manager.cancel_all_orders()
@@ -380,13 +390,12 @@ class GridTradingStrategy(TradingStrategyInterface):
             if ema_fast < ema_slow and current_price < ema_fast:
                 self.exposure_manager.pause_side(
                     OrderSide.BUY,
-                    reason=f"Strong Downtrend detected: EMA{ema_fast_p}={ema_fast:.2f} < EMA{ema_slow_p}={ema_slow:.2f}"
+                    reason=(
+                        f"Strong Downtrend detected: EMA{ema_fast_p}={ema_fast:.2f} < EMA{ema_slow_p}={ema_slow:.2f}"
+                    ),
                 )
             else:
-                self.exposure_manager.resume_side(
-                    OrderSide.BUY,
-                    reason="Downtrend cleared"
-                )
+                self.exposure_manager.resume_side(OrderSide.BUY, reason="Downtrend cleared")
         except Exception as e:
             self.logger.debug(f"Trend filter evaluation error: {e}")
 

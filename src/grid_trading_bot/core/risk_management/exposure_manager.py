@@ -1,14 +1,14 @@
-import logging
-import time
 from collections import deque
 from enum import Enum
+import logging
+import time
 
 from grid_trading_bot.core.order_handling.order import OrderSide
 
 
 class ExposureStatus(Enum):
     NORMAL = "normal"
-    OVER_EXPOSED_LONG = "over_exposed_long"    # Too much crypto relative to fiat
+    OVER_EXPOSED_LONG = "over_exposed_long"  # Too much crypto relative to fiat
     OVER_EXPOSED_SHORT = "over_exposed_short"  # Too much fiat relative to crypto
 
 
@@ -112,9 +112,7 @@ class ExposureManager:
 
         # Back to normal — clear pauses
         if self._last_exposure_status != ExposureStatus.NORMAL and self._paused_sides:
-            self.logger.info(
-                f"✅ Exposure back to normal (ratio={exposure_ratio:.1%}). Clearing pauses."
-            )
+            self.logger.info(f"✅ Exposure back to normal (ratio={exposure_ratio:.1%}). Clearing pauses.")
             self._paused_sides.clear()
 
         self._last_exposure_status = ExposureStatus.NORMAL

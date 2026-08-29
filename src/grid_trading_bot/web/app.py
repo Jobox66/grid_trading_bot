@@ -1,17 +1,29 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from grid_trading_bot.web.state_bridge import global_state_bridge
 
-app = FastAPI(title="Grid Trading Bot Dashboard", version="1.0.0")
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Starts the live broadcasting loop for the lifetime of the app."""
+    global_state_bridge.start_streaming()
+    yield
+
+
+app = FastAPI(title="Grid Trading Bot Dashboard", version="1.0.0", lifespan=lifespan)
 
 # Enable CORS for all origins
 app.add_middleware(
@@ -29,12 +41,6 @@ static_dir.mkdir(exist_ok=True)
 
 # Mount static assets
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
-
-
-@app.on_event("startup")
-async def on_startup() -> None:
-    """Trigger live broadcasting loop when FastAPI starts."""
-    global_state_bridge.start_streaming()
 
 
 @app.get("/")
@@ -75,38 +81,49 @@ async def get_candles() -> list[dict[str, Any]]:
             if ohlcv is not None and not ohlcv.empty:
                 candles = []
                 for _, row in ohlcv.tail(100).iterrows():
-                    ts = int(row["timestamp"].timestamp()) if hasattr(row["timestamp"], "timestamp") else int(row["timestamp"] / 1000)
-                    candles.append({
-                        "time": ts,
-                        "open": float(row["open"]),
-                        "high": float(row["high"]),
-                        "low": float(row["low"]),
-                        "close": float(row["close"]),
-                    })
+                    ts = (
+                        int(row["timestamp"].timestamp())
+                        if hasattr(row["timestamp"], "timestamp")
+                        else int(row["timestamp"] / 1000)
+                    )
+                    candles.append(
+                        {
+                            "time": ts,
+                            "open": float(row["open"]),
+                            "high": float(row["high"]),
+                            "low": float(row["low"]),
+                            "close": float(row["close"]),
+                        }
+                    )
                 return candles
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Could not fetch live candles: {e}")
 
-    # Fallback to generated recent candles around current price
+    # No bot attached (or fetch failed): return nothing rather than synthetic candles,
+    # so the chart cannot display invented price history as if it were real.
+    if not bridge.demo_mode:
+        return []
+
+    import math
     import time
+
     now = int(time.time())
     base_price = bridge.last_price or 70000.0
     candles = []
-    import math
     for i in range(60, 0, -1):
         t = now - i * 3600
         noise = math.sin(i / 5.0) * 400 + (i % 3 - 1) * 150
         c_open = base_price + noise
         c_close = c_open + (i % 2 * 2 - 1) * 80
-        c_high = max(c_open, c_close) + 50
-        c_low = min(c_open, c_close) - 50
-        candles.append({
-            "time": t,
-            "open": round(c_open, 2),
-            "high": round(c_high, 2),
-            "low": round(c_low, 2),
-            "close": round(c_close, 2),
-        })
+        candles.append(
+            {
+                "time": t,
+                "open": round(c_open, 2),
+                "high": round(max(c_open, c_close) + 50, 2),
+                "low": round(min(c_open, c_close) - 50, 2),
+                "close": round(c_close, 2),
+            }
+        )
     return candles
 
 

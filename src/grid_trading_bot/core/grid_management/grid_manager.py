@@ -4,7 +4,6 @@ import logging
 import math
 from typing import TYPE_CHECKING
 
-from grid_trading_bot.config.config_manager import ConfigManager
 from grid_trading_bot.core.domain.spacing_type import SpacingType
 from grid_trading_bot.core.domain.strategy_type import StrategyType
 
@@ -13,6 +12,8 @@ from .grid_level import GridCycleState, GridLevel
 from .grid_strategy import GridStrategy, HedgedGridStrategy, SimpleGridStrategy
 
 if TYPE_CHECKING:
+    from grid_trading_bot.config.config_manager import ConfigManager
+
     from .position_sizing import PositionSizer
 
 
@@ -35,11 +36,11 @@ class GridManager:
         self.grid_levels: dict[float, GridLevel] = {}
         self._sorted_prices: list[float] = []
         self._price_index_map: dict[float, int] = {}
-        
+
         # Initialize ranges from config
         self.bottom_range = self.config_manager.get_bottom_range()
         self.top_range = self.config_manager.get_top_range()
-        
+
         self.current_price: float | None = None
 
     @staticmethod
@@ -299,24 +300,20 @@ class GridManager:
         If strict dynamic grid is enabled (threshold=0.0), any breach triggers true.
         """
         threshold = self.config_manager.get_dynamic_grid_threshold()
-        # threshold is a percentage (e.g., 0.01 for 1%). 
+        # threshold is a percentage (e.g., 0.01 for 1%).
         # Here we use it as absolute buffer or just verify if strictly out.
         # For simplicity, if price < bottom * (1-threshold) or price > top * (1+threshold)
-        
+
         mode = self.config_manager.get_dynamic_grid_mode()
 
         # Trailing Up Mode: Only trigger if price violates TOP range
         if mode == "trailing_up":
-            if current_price > self.top_range * (1 + threshold):
-                return True
-            return False
+            return current_price > self.top_range * (1 + threshold)
 
         # Reset Mode (Default): Trigger on BOTH top and bottom violations
         if current_price < self.bottom_range * (1 - threshold):
             return True
-        if current_price > self.top_range * (1 + threshold):
-            return True
-        return False
+        return current_price > self.top_range * (1 + threshold)
 
     def reset_grids(self, current_price: float) -> None:
         """
@@ -324,7 +321,7 @@ class GridManager:
         Calculates new top/bottom ranges and re-initializes levels.
         """
         range_width_percent = self.config_manager.get_dynamic_grid_range_width()
-        
+
         if range_width_percent:
             # Use fixed percentage width
             new_bottom = current_price * (1 - range_width_percent)
@@ -336,7 +333,9 @@ class GridManager:
             new_bottom = current_price - half_width
             new_top = current_price + half_width
 
-        self.logger.info(f"Resetting grids. Old Range: [{self.bottom_range}, {self.top_range}]. New Range: [{new_bottom}, {new_top}]")
+        self.logger.info(
+            f"Resetting grids. Old Range: [{self.bottom_range}, {self.top_range}]. New Range: [{new_bottom}, {new_top}]"
+        )
         self.bottom_range = new_bottom
         self.top_range = new_top
 
@@ -364,7 +363,7 @@ class GridManager:
         else:
             ratio = (self.top_range / self.bottom_range) ** (1 / (num_grids - 1))
             steps_to_shift = max(1, math.ceil(math.log(max(1.0001, current_price / self.top_range)) / math.log(ratio)))
-            multiplier = ratio ** steps_to_shift
+            multiplier = ratio**steps_to_shift
             new_bottom = self.bottom_range * multiplier
             new_top = self.top_range * multiplier
 

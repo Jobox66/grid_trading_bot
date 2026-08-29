@@ -21,6 +21,7 @@ class OrderExecutionStrategyInterface(ABC):
         pair: str,
         quantity: float,
         price: float,
+        stop_loss: float | None = None,
     ) -> Order | None:
         pass
 

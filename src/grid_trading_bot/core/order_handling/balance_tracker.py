@@ -209,7 +209,9 @@ class BalanceTracker:
                 fee = self.fee_calculator.calculate_fee(initial_order.amount * initial_order.average)
             else:
                 # Fallback if average price is missing
-                self.logger.warning(f"Order {initial_order.id} has no average price. Using price {initial_order.price} as fallback.")
+                self.logger.warning(
+                    f"Order {initial_order.id} has no average price. Using price {initial_order.price} as fallback."
+                )
                 estimated_price = initial_order.price if initial_order.price else 0.0
                 total_cost = initial_order.filled * estimated_price
                 fee = self.fee_calculator.calculate_fee(initial_order.amount * estimated_price)
@@ -254,11 +256,79 @@ class BalanceTracker:
             available_crypto = self.get_adjusted_crypto_balance()
             if not self.allow_short_selling and available_crypto < quantity:
                 raise InsufficientCryptoBalanceError(f"Insufficient crypto balance to reserve {quantity}.")
-            
+
             self._reserved_crypto += quantity
             self._crypto_balance -= quantity
             self.logger.info(
                 f"Reserved {quantity} crypto for a sell order. Remaining crypto balance: {self._crypto_balance}.",
+            )
+
+    async def release_reserved_fiat(
+        self,
+        amount: float,
+    ) -> None:
+        """
+        Releases fiat previously reserved for a buy order that was cancelled.
+
+        Args:
+            amount: The amount of fiat to release back into the available balance.
+        """
+        async with self._lock:
+            released = min(amount, self._reserved_fiat)
+
+            if released < amount:
+                self.logger.warning(
+                    f"Requested release of {amount} fiat but only {self._reserved_fiat} was reserved. "
+                    f"Releasing {released}.",
+                )
+
+            self._reserved_fiat -= released
+            self._balance += released
+            self.logger.info(f"Released {released} fiat from reserve. Available fiat balance: {self._balance}.")
+
+    async def release_reserved_crypto(
+        self,
+        quantity: float,
+    ) -> None:
+        """
+        Releases crypto previously reserved for a sell order that was cancelled.
+
+        Args:
+            quantity: The quantity of crypto to release back into the available balance.
+        """
+        async with self._lock:
+            released = min(quantity, self._reserved_crypto)
+
+            if released < quantity:
+                self.logger.warning(
+                    f"Requested release of {quantity} crypto but only {self._reserved_crypto} was reserved. "
+                    f"Releasing {released}.",
+                )
+
+            self._reserved_crypto -= released
+            self._crypto_balance += released
+            self.logger.info(
+                f"Released {released} crypto from reserve. Available crypto balance: {self._crypto_balance}.",
+            )
+
+    async def adopt_existing_position(
+        self,
+        quantity: float,
+    ) -> None:
+        """
+        Adopts a position that already exists on the exchange at bot startup.
+
+        Used when syncing open MT5/margin positions into the bot's own accounting.
+        A negative quantity represents a net short position.
+
+        Args:
+            quantity: The net position size in base currency.
+        """
+        async with self._lock:
+            self._crypto_balance += quantity
+            self.logger.info(
+                f"Adopted existing position of {quantity} {self.base_currency}. "
+                f"Crypto balance is now {self._crypto_balance}.",
             )
 
     def get_adjusted_fiat_balance(self) -> float:

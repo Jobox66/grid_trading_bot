@@ -65,7 +65,7 @@ class OrderBook:
     ) -> None:
         """
         Updates the status of an order efficiently using the internal map.
-        
+
         Args:
             order_id: The unique identifier of the order.
             new_status: The new status to apply.

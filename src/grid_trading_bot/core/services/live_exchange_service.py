@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable
 import logging
+import math
 import os
 from typing import Any
 
@@ -9,10 +10,20 @@ try:
     import ccxt.pro as ccxtpro
 except ImportError:
     ccxtpro = None
-    class BaseError(Exception): pass
-    class ExchangeError(BaseError): pass
-    class NetworkError(BaseError): pass
-    class OrderNotFound(BaseError): pass
+
+    class BaseError(Exception):
+        pass
+
+    class ExchangeError(BaseError):
+        pass
+
+    class NetworkError(BaseError):
+        pass
+
+    class OrderNotFound(BaseError):  # noqa: N818 - mirrors the ccxt class name
+        pass
+
+
 import pandas as pd
 
 try:
@@ -41,7 +52,7 @@ class LiveExchangeService(ExchangeInterface):
         self.is_paper_trading_activated = is_paper_trading_activated
         self.logger = logging.getLogger(self.__class__.__name__)
         self.exchange_name = self.config_manager.get_exchange_name()
-        
+
         # Load credentials based on exchange
         if self.exchange_name == "exness":
             self.credentials = self.config_manager.get_exness_credentials()
@@ -50,7 +61,7 @@ class LiveExchangeService(ExchangeInterface):
         else:
             self.api_key = self._get_env_variable("EXCHANGE_API_KEY")
             self.secret_key = self._get_env_variable("EXCHANGE_SECRET_KEY")
-            
+
         self.exchange = self._initialize_exchange()
         self.connection_active = False
 
@@ -66,23 +77,25 @@ class LiveExchangeService(ExchangeInterface):
         # Exness / MT5 Initialization
         if self.exchange_name == "exness":
             if mt5 is None:
-                raise UnsupportedExchangeError("MetaTrader5 package is not installed. Please install it using 'pip install MetaTrader5'.")
-            
+                raise UnsupportedExchangeError(
+                    "MetaTrader5 package is not installed. Please install it using 'pip install MetaTrader5'."
+                )
+
             # Initialize MT5
             if not mt5.initialize(
                 login=self.credentials["login"],
                 password=self.credentials["password"],
-                server=self.credentials["server"]
+                server=self.credentials["server"],
             ):
                 error_code = mt5.last_error()
                 raise NetworkError(f"Failed to initialize MT5 for Exness. Error code: {error_code}")
-            
+
             self.logger.info(f"Connected to Exness via MT5 Server: {self.credentials['server']}")
             return mt5
 
         # CCXT WebSocket Initialization
         if ccxtpro is None:
-             raise UnsupportedExchangeError("CCXT is not available. Please ensure your environment supports it.")
+            raise UnsupportedExchangeError("CCXT is not available. Please ensure your environment supports it.")
 
         try:
             exchange = getattr(ccxtpro, self.exchange_name)(
@@ -129,7 +142,7 @@ class LiveExchangeService(ExchangeInterface):
                 try:
                     # MT5 is synchronous, running in thread to avoid blocking loop
                     tick = await asyncio.to_thread(mt5.symbol_info_tick, normalized_pair)
-                    
+
                     if tick is None:
                         # self.logger.warning(f"MT5: No tick data for {normalized_pair}")
                         await asyncio.sleep(update_interval)
@@ -139,7 +152,7 @@ class LiveExchangeService(ExchangeInterface):
                     if current_price == 0.0 and (tick.bid > 0 or tick.ask > 0):
                         self.logger.debug(f"MT5 Last price is 0. Using Bid/Ask average: {(tick.bid + tick.ask) / 2}")
                         current_price = (tick.bid + tick.ask) / 2
-                    
+
                     if not self.connection_active:
                         break
 
@@ -222,7 +235,7 @@ class LiveExchangeService(ExchangeInterface):
             account_info = await asyncio.to_thread(mt5.account_info)
             if account_info is None:
                 raise DataFetchError(f"MT5 Balance Error: {mt5.last_error()}")
-            
+
             # Construct a CCXT-like balance structure
             # USD assumed for total/free if equity/balance are used
             return {
@@ -231,7 +244,7 @@ class LiveExchangeService(ExchangeInterface):
                 "used": {"USD": account_info.margin},
                 "timestamp": None,
                 "datetime": None,
-                "info": account_info._asdict()
+                "info": account_info._asdict(),
             }
 
         try:
@@ -247,12 +260,12 @@ class LiveExchangeService(ExchangeInterface):
             tick = await asyncio.to_thread(mt5.symbol_info_tick, normalized_pair)
             if tick is None:
                 raise DataFetchError(f"MT5 Price Error: {mt5.last_error()}")
-            
+
             price = tick.last
             if price == 0.0 and (tick.bid > 0 or tick.ask > 0):
                 self.logger.debug(f"MT5 Last price is 0. Using Bid/Ask average: {(tick.bid + tick.ask) / 2}")
                 price = (tick.bid + tick.ask) / 2
-            
+
             return price
 
         try:
@@ -261,6 +274,46 @@ class LiveExchangeService(ExchangeInterface):
 
         except BaseError as e:
             raise DataFetchError(f"Error fetching current price: {e!s}") from e
+
+    def _normalize_mt5_volume(self, symbol: str, amount: float) -> float:
+        """
+        Snaps an order volume to the symbol's real broker constraints.
+
+        The previous implementation assumed a 0.01 step for every instrument. Reading
+        volume_step / volume_min / volume_max from the symbol keeps this correct across
+        instruments, and turns an unfillable size into a clear error instead of an
+        order the broker silently rejects.
+        """
+        info = mt5.symbol_info(symbol)
+        if info is None:
+            raise DataFetchError(f"MT5: symbol {symbol} not found. Check the exact name in Market Watch.")
+
+        step = getattr(info, "volume_step", 0.01) or 0.01
+        vol_min = getattr(info, "volume_min", step) or step
+        vol_max = getattr(info, "volume_max", 0.0)
+
+        # Snap down to a whole number of steps, then round away binary float dust.
+        steps = math.floor(round(amount / step, 8))
+        normalized = round(steps * step, 8)
+
+        if normalized < vol_min:
+            raise DataFetchError(
+                f"MT5: computed volume {amount:.8f} for {symbol} rounds to {normalized}, "
+                f"below the broker minimum of {vol_min}. Increase initial_balance, reduce "
+                f"num_grids, or pick an instrument with a smaller minimum lot.",
+            )
+
+        if vol_max and normalized > vol_max:
+            self.logger.warning(
+                f"MT5: volume {normalized} exceeds the maximum {vol_max} for {symbol}; capping to the maximum.",
+            )
+            normalized = vol_max
+
+        if abs(normalized - amount) > 1e-9:
+            self.logger.info(
+                f"MT5: volume for {symbol} adjusted {amount:.8f} -> {normalized} (step={step}, min={vol_min}).",
+            )
+        return normalized
 
     async def place_order(
         self,
@@ -276,35 +329,32 @@ class LiveExchangeService(ExchangeInterface):
             normalized_pair = pair.replace("/", "")
             # Basic mapping for Market/Limit orders
             action = mt5.TRADE_ACTION_DEAL
-            type_order = mt5.ORDER_TYPE_BUY if order_side == 'buy' else mt5.ORDER_TYPE_SELL
-             
-            if order_type == 'limit':
+            type_order = mt5.ORDER_TYPE_BUY if order_side == "buy" else mt5.ORDER_TYPE_SELL
+
+            if order_type == "limit":
                 action = mt5.TRADE_ACTION_PENDING
-                type_order = mt5.ORDER_TYPE_BUY_LIMIT if order_side == 'buy' else mt5.ORDER_TYPE_SELL_LIMIT
-                 
+                type_order = mt5.ORDER_TYPE_BUY_LIMIT if order_side == "buy" else mt5.ORDER_TYPE_SELL_LIMIT
+
             current_tick = mt5.symbol_info_tick(normalized_pair)
-            filling_mode = mt5.ORDER_FILLING_IOC # May need adjustment based on broker
-             
-            # Round volume to 2 decimal places (down) to match Exness 0.01 step
-            import math
-            amount = math.floor(amount * 100) / 100
-            self.logger.info(f"Rounded amount for Exness: {amount}")
-             
+            filling_mode = mt5.ORDER_FILLING_IOC  # May need adjustment based on broker
+
+            amount = self._normalize_mt5_volume(normalized_pair, amount)
+
             request = {
                 "action": action,
                 "symbol": normalized_pair,
                 "volume": amount,
                 "type": type_order,
-                "price": price if price else (current_tick.ask if order_side == 'buy' else current_tick.bid),
+                "price": price if price else (current_tick.ask if order_side == "buy" else current_tick.bid),
                 "sl": stop_loss if stop_loss else 0.0,
                 "tp": take_profit if take_profit else 0.0,
                 "deviation": 20,
                 "magic": 234000,
                 "comment": "grid_bot",
                 "type_time": mt5.ORDER_TIME_GTC,
-                "type_filling": filling_mode, 
+                "type_filling": filling_mode,
             }
-             
+
             self.logger.info(f"Sending MT5 Order Request: {request}")
             result = await asyncio.to_thread(mt5.order_send, request)
 
@@ -315,7 +365,7 @@ class LiveExchangeService(ExchangeInterface):
                 raise DataFetchError(f"MT5 Order Failed: {result.comment} ({result.retcode})")
 
             # Determine status and filled amount based on order type
-            is_market = (order_type != "limit")
+            is_market = order_type != "limit"
             status = "closed" if is_market else "open"
             filled = result.volume if is_market else 0.0
 
@@ -329,7 +379,7 @@ class LiveExchangeService(ExchangeInterface):
                 "filled": filled,
                 "remaining": 0.0 if is_market else result.volume,
                 "price": result.price,
-                "info": result._asdict()
+                "info": result._asdict(),
             }
 
         try:
@@ -352,7 +402,7 @@ class LiveExchangeService(ExchangeInterface):
     ) -> dict[str, str | float]:
         if self.exchange_name == "exness":
             ticket = int(order_id)
-            
+
             # Check Open Orders first
             orders = await asyncio.to_thread(mt5.orders_get, ticket=ticket)
             if orders:
@@ -371,24 +421,21 @@ class LiveExchangeService(ExchangeInterface):
                     else:
                         status = "open"
                 else:
-                     raise DataFetchError(f"Order {order_id} not found in open or history.")
+                    raise DataFetchError(f"Order {order_id} not found in open or history.")
 
             # Map Type and Side
             # MT5 Order Types:
             # 0: BUY, 1: SELL
             # 2: BUY_LIMIT, 3: SELL_LIMIT
             # 4: BUY_STOP, 5: SELL_STOP ...
-            
+
             mt5_type = order.type
             if mt5_type in (mt5.ORDER_TYPE_BUY, mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_BUY_STOP):
                 side = "buy"
             else:
                 side = "sell"
-                
-            if mt5_type in (mt5.ORDER_TYPE_BUY, mt5.ORDER_TYPE_SELL):
-                order_type_str = "market"
-            else:
-                order_type_str = "limit"
+
+            order_type_str = "market" if mt5_type in (mt5.ORDER_TYPE_BUY, mt5.ORDER_TYPE_SELL) else "limit"
 
             return {
                 "id": str(order.ticket),
@@ -400,7 +447,7 @@ class LiveExchangeService(ExchangeInterface):
                 "filled": order.volume_initial - order.volume_current if status == "open" else order.volume_initial,
                 "remaining": order.volume_current if status == "open" else 0.0,
                 "price": order.price_open,
-                "info": order._asdict()
+                "info": order._asdict(),
             }
 
         try:
@@ -422,14 +469,14 @@ class LiveExchangeService(ExchangeInterface):
     ) -> dict:
         if self.exchange_name == "exness":
             # Just attempt to remove/close
-             request = {
+            request = {
                 "action": mt5.TRADE_ACTION_REMOVE,
                 "order": int(order_id),
             }
-             result = await asyncio.to_thread(mt5.order_send, request)
-             if result.retcode != mt5.TRADE_RETCODE_DONE:
-                 raise OrderCancellationError(f"MT5 Cancel Failed: {result.comment}")
-             return {"id": order_id, "status": "canceled"}
+            result = await asyncio.to_thread(mt5.order_send, request)
+            if result.retcode != mt5.TRADE_RETCODE_DONE:
+                raise OrderCancellationError(f"MT5 Cancel Failed: {result.comment}")
+            return {"id": order_id, "status": "canceled"}
 
         try:
             self.logger.info(f"Attempting to cancel order {order_id} for pair {pair}")
@@ -458,11 +505,11 @@ class LiveExchangeService(ExchangeInterface):
 
     async def get_exchange_status(self) -> dict:
         if self.exchange_name == "exness":
-             terminal_info = mt5.terminal_info()
-             return {
-                 "status": "ok" if terminal_info.connected else "disconnected",
-                 "info": terminal_info._asdict() if terminal_info else {}
-             }
+            terminal_info = mt5.terminal_info()
+            return {
+                "status": "ok" if terminal_info.connected else "disconnected",
+                "info": terminal_info._asdict() if terminal_info else {},
+            }
 
         try:
             status = await self.exchange.fetch_status()
@@ -493,51 +540,52 @@ class LiveExchangeService(ExchangeInterface):
         if self.exchange_name == "exness":
             normalized_pair = pair.replace("/", "")
             orders = await asyncio.to_thread(mt5.orders_get, symbol=normalized_pair)
-            
+
             if orders is None:
                 error = mt5.last_error()
-                if error[0] == 1: # "No orders" often returns None with error 1
-                     return []
+                if error[0] == 1:  # "No orders" often returns None with error 1
+                    return []
                 raise DataFetchError(f"MT5 fetch_open_orders failed: {error}")
-            
-            self.logger.warning(f"DEBUG: MT5 Raw Orders Found: {len(orders)}")
-            print(f"DEBUG: MT5 Raw Orders Found: {len(orders)}")
+
+            self.logger.debug(f"MT5 returned {len(orders)} open order(s) for {normalized_pair}.")
 
             mapped_orders = []
             for order in orders:
-                self.logger.warning(f"DEBUG: Processing Order Ticket={order.ticket}, Type={order.type}, Vol={order.volume_initial}, Price={order.price_open}")
-                print(f"DEBUG: Processing Order Ticket={order.ticket}, Type={order.type}, Vol={order.volume_initial}, Price={order.price_open}")
-                
+                self.logger.debug(
+                    f"Mapping MT5 order ticket={order.ticket} type={order.type} "
+                    f"volume={order.volume_initial} price={order.price_open}",
+                )
                 # Map Type
                 if order.type in (mt5.ORDER_TYPE_BUY, mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_BUY_STOP):
                     side = "buy"
                 else:
                     side = "sell"
 
-                # DEBUG: Check Type constants
-                # 0=BUY, 1=SELL, 2=BUY_LIMIT, 3=SELL_LIMIT, 4=BUY_STOP, 5=SELL_STOP
-                if order.type in (0, 1): # Market Buy/Sell
+                # MT5 order types: 0=BUY 1=SELL 2=BUY_LIMIT 3=SELL_LIMIT 4=BUY_STOP 5=SELL_STOP
+                if order.type in (0, 1):  # Market Buy/Sell
                     order_type_str = "market"
-                elif order.type in (2, 3): # Limit
+                elif order.type in (2, 3):  # Limit
                     order_type_str = "limit"
-                elif order.type in (4, 5): # Stop
-                    order_type_str = "market" # Treat stop as market for now or separate?
+                elif order.type in (4, 5):  # Stop
+                    order_type_str = "market"  # Treat stop as market for now or separate?
                 else:
-                    order_type_str = "limit" # Default?
+                    order_type_str = "limit"  # Default?
 
-                mapped_orders.append({
-                    "id": str(order.ticket),
-                    "symbol": pair,
-                    "status": "open",
-                    "type": order_type_str,
-                    "side": side,
-                    "amount": order.volume_initial,
-                    "filled": order.volume_initial - order.volume_current,
-                    "remaining": order.volume_current,
-                    "price": order.price_open,
-                    "timestamp": int(order.time_setup * 1000), # order.time_setup is seconds
-                    "info": order._asdict()
-                })
+                mapped_orders.append(
+                    {
+                        "id": str(order.ticket),
+                        "symbol": pair,
+                        "status": "open",
+                        "type": order_type_str,
+                        "side": side,
+                        "amount": order.volume_initial,
+                        "filled": order.volume_initial - order.volume_current,
+                        "remaining": order.volume_current,
+                        "price": order.price_open,
+                        "timestamp": int(order.time_setup * 1000),  # order.time_setup is seconds
+                        "info": order._asdict(),
+                    }
+                )
             return mapped_orders
 
         try:
@@ -559,42 +607,41 @@ class LiveExchangeService(ExchangeInterface):
         if self.exchange_name == "exness":
             normalized_pair = pair.replace("/", "")
             positions = await asyncio.to_thread(mt5.positions_get, symbol=normalized_pair)
-            
+
             if positions is None:
                 error = mt5.last_error()
-                if error[0] == 1: # "No positions"
-                     return []
+                if error[0] == 1:  # "No positions"
+                    return []
                 raise DataFetchError(f"MT5 fetch_positions failed: {error}")
-            
-            self.logger.warning(f"DEBUG: MT5 Raw Positions Found: {len(positions)}")
-            print(f"DEBUG: MT5 Connected Login: {self.credentials.get('login')}")
-            print(f"DEBUG: MT5 Querying Symbol: {normalized_pair}")
-            print(f"DEBUG: MT5 Raw Positions Found: {len(positions)}")
+
+            self.logger.debug(f"MT5 returned {len(positions)} open position(s) for {normalized_pair}.")
 
             mapped_positions = []
             for pos in positions:
-                self.logger.warning(f"DEBUG: Processing Position Ticket={pos.ticket}, Type={pos.type}, Vol={pos.volume}")
-                print(f"DEBUG: Processing Position Ticket={pos.ticket}, Type={pos.type}, Vol={pos.volume}")
-                
+                self.logger.debug(
+                    f"Mapping MT5 position ticket={pos.ticket} type={pos.type} volume={pos.volume}",
+                )
                 side = "buy" if pos.type == mt5.POSITION_TYPE_BUY else "sell"
-                
-                mapped_positions.append({
-                    "id": str(pos.ticket),
-                    "symbol": pair,
-                    "side": side,
-                    "amount": pos.volume,
-                    "price": pos.price_open, # Entry price
-                    "current_price": pos.price_current,
-                    "profit": pos.profit,
-                    "timestamp": int(pos.time * 1000),
-                    "info": pos._asdict()
-                })
+
+                mapped_positions.append(
+                    {
+                        "id": str(pos.ticket),
+                        "symbol": pair,
+                        "side": side,
+                        "amount": pos.volume,
+                        "price": pos.price_open,  # Entry price
+                        "current_price": pos.price_current,
+                        "profit": pos.profit,
+                        "timestamp": int(pos.time * 1000),
+                        "info": pos._asdict(),
+                    }
+                )
             return mapped_positions
-            
+
         # For CCXT, typically this data is in fetch_balance (for spot) or fetch_positions (for futures)
         # Assuming CCXT standard fetch_positions if supported, or falling back to empty if Spot
         try:
-            if hasattr(self.exchange, 'fetch_positions'):
+            if hasattr(self.exchange, "fetch_positions"):
                 return await self.exchange.fetch_positions([pair])
             return []
         except Exception:
@@ -643,13 +690,16 @@ class LiveExchangeService(ExchangeInterface):
         # CCXT Fallback
         try:
             import ccxt
+
             exchange_class = getattr(ccxt, self.exchange_name, None)
             if exchange_class:
-                sync_ex = exchange_class({
-                    "apiKey": self.api_key,
-                    "secret": self.secret_key,
-                    "enableRateLimit": True,
-                })
+                sync_ex = exchange_class(
+                    {
+                        "apiKey": self.api_key,
+                        "secret": self.secret_key,
+                        "enableRateLimit": True,
+                    }
+                )
                 if self.is_paper_trading_activated:
                     self._enable_sandbox_mode(sync_ex)
                 raw_ohlcv = sync_ex.fetch_ohlcv(pair, timeframe=timeframe, limit=100)

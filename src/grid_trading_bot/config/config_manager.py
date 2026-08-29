@@ -64,8 +64,22 @@ class ConfigManager:
         return self.config.get("pair", {})
 
     def get_trading_pair(self):
+        """
+        Returns the configured symbol, or derives it from base/quote currency.
+
+        Never fall back to a hardcoded pair: doing so silently pointed startup order and
+        position syncing at BTC/USD for every other instrument.
+        """
         pair = self.get_pair()
-        return pair.get("symbol", "BTC/USD")
+        symbol = pair.get("symbol")
+        if symbol:
+            return symbol
+
+        base = pair.get("base_currency")
+        quote = pair.get("quote_currency")
+        if base and quote:
+            return f"{base}/{quote}"
+        return None
 
     def get_base_currency(self):
         pair = self.get_pair()
@@ -197,7 +211,6 @@ class ConfigManager:
         settings = self.get_dynamic_grid_settings()
         return settings.get("mode", "reset")  # Default to 'reset' behavior
 
-
     # --- Risk management (Take Profit / Stop Loss) Accessor Methods ---
     def get_risk_management(self):
         return self.config.get("risk_management", {})
@@ -227,29 +240,52 @@ class ConfigManager:
         return stop_loss.get("threshold", None)
 
     # --- Trailing SL/TP Accessor Methods ---
+    #
+    # Two config shapes are supported so that neither layout silently disables trailing:
+    #   flat:   {"type": "trailing", "trail_distance": 1000, "trail_percent": 0.05}
+    #   nested: {"trailing": {"enabled": true, "distance": 1000, "percent": 0.05}}
+    # Note that "type" carries the ORDER type ("limit"/"market") in the nested layout,
+    # so trailing mode is decided by the nested `trailing.enabled` flag, not by "type".
+    @staticmethod
+    def _resolve_trail_mode(section: dict) -> str:
+        trailing = section.get("trailing")
+        if isinstance(trailing, dict):
+            return "trailing" if trailing.get("enabled", False) else "fixed"
+        return "trailing" if section.get("type") == "trailing" else "fixed"
+
+    @staticmethod
+    def _resolve_trail_value(section: dict, flat_key: str, nested_key: str) -> float | None:
+        trailing = section.get("trailing")
+        if isinstance(trailing, dict):
+            # A distance/percent of 0 means "not configured" for that mode.
+            value = trailing.get(nested_key)
+            if value:
+                # `type` inside the nested block selects which of the two is authoritative.
+                if trailing.get("type") == "percent" and nested_key == "distance":
+                    return None
+                if trailing.get("type") == "absolute" and nested_key == "percent":
+                    return None
+                return float(value)
+            return None
+        return section.get(flat_key)
+
     def get_take_profit_type(self) -> str:
-        take_profit = self.get_take_profit()
-        return take_profit.get("type", "fixed")
+        return self._resolve_trail_mode(self.get_take_profit())
 
     def get_take_profit_trail_distance(self) -> float | None:
-        take_profit = self.get_take_profit()
-        return take_profit.get("trail_distance", None)
+        return self._resolve_trail_value(self.get_take_profit(), "trail_distance", "distance")
 
     def get_take_profit_trail_percent(self) -> float | None:
-        take_profit = self.get_take_profit()
-        return take_profit.get("trail_percent", None)
+        return self._resolve_trail_value(self.get_take_profit(), "trail_percent", "percent")
 
     def get_stop_loss_type(self) -> str:
-        stop_loss = self.get_stop_loss()
-        return stop_loss.get("type", "fixed")
+        return self._resolve_trail_mode(self.get_stop_loss())
 
     def get_stop_loss_trail_distance(self) -> float | None:
-        stop_loss = self.get_stop_loss()
-        return stop_loss.get("trail_distance", None)
+        return self._resolve_trail_value(self.get_stop_loss(), "trail_distance", "distance")
 
     def get_stop_loss_trail_percent(self) -> float | None:
-        stop_loss = self.get_stop_loss()
-        return stop_loss.get("trail_percent", None)
+        return self._resolve_trail_value(self.get_stop_loss(), "trail_percent", "percent")
 
     # --- Position Sizing Accessor Methods ---
     def get_position_sizing_settings(self) -> dict:

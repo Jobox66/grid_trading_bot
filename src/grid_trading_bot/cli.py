@@ -93,20 +93,21 @@ async def run_bot(
     no_plot: bool = False,
     web: bool = False,
     port: int = 8000,
+    demo: bool = False,
 ) -> dict[str, Any] | None:
     config_manager = initialize_config(config_path)
     config_name = generate_config_name(config_manager)
-    
+
     # Check if dashboard is enabled
     monitoring_config = config_manager.config.get("monitoring", {})
     dashboard_enabled = monitoring_config.get("console_dashboard", {}).get("enabled", True)
     log_to_console = not dashboard_enabled
-    
+
     setup_logging(
-        config_manager.get_logging_level(), 
-        config_manager.should_log_to_file(), 
+        config_manager.get_logging_level(),
+        config_manager.should_log_to_file(),
         config_name,
-        log_to_console=log_to_console
+        log_to_console=log_to_console,
     )
     event_bus = EventBus()
     notification_handler = initialize_notification_handler(config_manager, event_bus)
@@ -128,7 +129,9 @@ async def run_bot(
     web_runner = None
     if enable_web:
         from grid_trading_bot.web.server import WebServerRunner
-        web_runner = WebServerRunner(host="0.0.0.0", port=web_port)
+
+        web_host = web_config.get("host", "127.0.0.1")
+        web_runner = WebServerRunner(host=web_host, port=web_port, demo=demo)
         await web_runner.start(bot)
 
     if profile:
@@ -218,6 +221,12 @@ def main():
     help="Disable the display of plots at the end of the simulation.",
 )
 @click.option(
+    "--profile",
+    is_flag=True,
+    default=False,
+    help="Enable profiling for performance analysis.",
+)
+@click.option(
     "--web",
     is_flag=True,
     default=False,
@@ -229,12 +238,21 @@ def main():
     default=8000,
     help="Port for the Web Dashboard (default: 8000).",
 )
-def run(config, save_performance_results, no_plot, profile, web, port):
+@click.option(
+    "--demo",
+    is_flag=True,
+    default=False,
+    help="Serve synthetic demo data on the Web Dashboard when no bot is attached.",
+)
+def run(config, save_performance_results, no_plot, profile, web, port, demo):
     """Run the trading bot with the specified configuration."""
 
     async def _main():
         try:
-            tasks = [run_bot(config_path, profile, save_performance_results, no_plot, web, port) for config_path in config]
+            tasks = [
+                run_bot(config_path, profile, save_performance_results, no_plot, web, port, demo)
+                for config_path in config
+            ]
 
             results = await asyncio.gather(*tasks, return_exceptions=True)
 

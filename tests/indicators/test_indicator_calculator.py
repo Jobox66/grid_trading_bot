@@ -19,14 +19,16 @@ class TestIndicatorCalculator:
         open_p = close * (1 + np.random.uniform(-0.005, 0.005, n))
         volume = np.random.uniform(10, 100, n)
 
-        return pd.DataFrame({
-            "timestamp": pd.date_range("2026-01-01", periods=n, freq="1h"),
-            "open": open_p,
-            "high": high,
-            "low": low,
-            "close": close,
-            "volume": volume,
-        })
+        return pd.DataFrame(
+            {
+                "timestamp": pd.date_range("2026-01-01", periods=n, freq="1h"),
+                "open": open_p,
+                "high": high,
+                "low": low,
+                "close": close,
+                "volume": volume,
+            }
+        )
 
     def test_calculate_atr_valid(self, sample_ohlcv_data):
         calc = IndicatorCalculator()

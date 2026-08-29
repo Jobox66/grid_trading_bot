@@ -74,6 +74,7 @@ def test_setup_logging_logs_info(mock_basic_config, mock_rotating_file_handler, 
 
     assert "Logging initialized. Log level: INFO" in caplog.text
     import os
+
     expected_path = os.path.join("logs", "test_config.log")
     assert f"File logging enabled. Logs are stored in: {expected_path}" in caplog.text
 

@@ -41,7 +41,7 @@ This Grid Trading Bot is a **production-ready, event-driven** cryptocurrency tra
 
 | Aspect | Details |
 |--------|---------|
-| **Language** | Python 3.12+ |
+| **Language** | Python 3.12 / 3.13 |
 | **Package Manager** | `uv` (recommended) or `pip` |
 | **Supported Exchanges** | Any CCXT-compatible exchange (Binance, Bybit, etc.) + **Exness via MetaTrader 5** |
 | **Trading Modes** | Backtesting · Paper Trading · Live Trading |
@@ -49,7 +49,7 @@ This Grid Trading Bot is a **production-ready, event-driven** cryptocurrency tra
 | **Grid Spacing** | Arithmetic (equal intervals) · Geometric (proportional intervals) |
 | **Risk Management** | Trailing SL/TP · Exposure Control · Per-Order Stop Loss · Dynamic Position Sizing |
 | **Monitoring** | HealthCheck · Grafana dashboards · Apprise notifications · Console dashboard |
-| **Testing** | 360+ unit tests with `pytest` |
+| **Testing** | 406 tests (390 unit + 16 end-to-end) with `pytest` |
 
 ---
 
@@ -189,11 +189,14 @@ Grid levels are spaced **proportionally** by a percentage, making intervals grow
 
 ### Prerequisites
 
-- Python **3.12+**
+- Python **3.12 or 3.13** (3.14 is not supported)
 - [uv](https://github.com/astral-sh/uv) (recommended) or pip
 - **MetaTrader 5 terminal** (only if trading on Exness)
 
 ### Setting Up the Environment
+
+> **Python version:** this project requires Python **3.12 or 3.13**. The pinned `pandas`/`numpy`
+> versions have no Python 3.14 wheels and crash there; `.python-version` pins 3.12 for you.
 
 #### Using `uv` (Recommended)
 
@@ -443,14 +446,33 @@ uv run grid_trading_bot run --config config/config.json --no-plot
 uv run grid_trading_bot run --config config/config1.json --config config/config2.json --save_performance_results results.json --no-plot
 ```
 
+### Web Dashboard
+```sh
+uv run grid_trading_bot run --config config/config.json --web --port 8000
+```
+Then open <http://127.0.0.1:8000>. Requires the `web` extra (`uv sync --all-extras`). With no bot
+attached the dashboard reports `WAITING_FOR_BOT` rather than placeholder numbers; pass `--demo` if
+you want synthetic sample data, which is labelled as such.
+
+### Backtesting
+```sh
+uv run grid_trading_bot run --config config/config_backtest.json --no-plot
+```
+Omit `trading_settings.historical_data_file` to fetch candles from the exchange instead of a local
+CSV. If the exchange returns fewer candles than the configured period needs, a warning is logged
+and the reported period reflects the shorter span actually covered.
+
 ### Available Command-Line Arguments
 
 | Argument | Type | Required | Description |
 |----------|------|----------|-------------|
-| `--config` | `str` | ✅ Yes | Path(s) to configuration file(s) |
+| `--config` | `str` | ✅ Yes | Path(s) to configuration file(s). Repeat the flag for multiple configs |
 | `--save_performance_results` | `str` | ❌ No | Path to save simulation results |
 | `--no-plot` | `flag` | ❌ No | Disable end-of-simulation plots |
 | `--profile` | `flag` | ❌ No | Enable profiling for performance analysis |
+| `--web` | `flag` | ❌ No | Launch the real-time Web Dashboard (requires the `web` extra) |
+| `--port` | `int` | ❌ No | Port for the Web Dashboard (default: `8000`) |
+| `--demo` | `flag` | ❌ No | Serve clearly-labelled synthetic data on the dashboard when no bot is attached |
 
 ### Interactive CLI Commands (during live/paper trading)
 

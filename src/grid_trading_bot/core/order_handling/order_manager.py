@@ -1,51 +1,54 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC
 import logging
 from typing import TYPE_CHECKING
 
 import pandas as pd
-from grid_trading_bot.core.indicators.indicator_calculator import IndicatorCalculator
-from grid_trading_bot.core.bot_management.event_bus import Events, EventBus
-from grid_trading_bot.core.order_handling.exceptions import OrderExecutionFailedError
-from grid_trading_bot.core.services.exceptions import OrderExecutionFailedError as ServiceOrderExecutionFailedError
-from grid_trading_bot.core.order_handling.order import Order, OrderSide
-from grid_trading_bot.core.bot_management.notification.notification_content import NotificationType
+
 from grid_trading_bot.config.trading_mode import TradingMode
+from grid_trading_bot.core.bot_management.event_bus import EventBus, Events
+from grid_trading_bot.core.bot_management.notification.notification_content import NotificationType
+from grid_trading_bot.core.indicators.indicator_calculator import IndicatorCalculator
+from grid_trading_bot.core.order_handling.exceptions import OrderExecutionFailedError
+from grid_trading_bot.core.order_handling.order import Order, OrderSide
+from grid_trading_bot.core.services.exceptions import OrderExecutionFailedError as ServiceOrderExecutionFailedError
 
 if TYPE_CHECKING:
-    from grid_trading_bot.core.grid_management.grid_manager import GridManager
-    from grid_trading_bot.core.validation.order_validator import OrderValidator
-    from grid_trading_bot.core.order_handling.balance_tracker import BalanceTracker
-    from grid_trading_bot.core.order_handling.order_book import OrderBook
+    from grid_trading_bot.config.config_manager import ConfigManager
     from grid_trading_bot.core.bot_management.event_bus import EventBus
+    from grid_trading_bot.core.bot_management.notification.notification_handler import NotificationHandler
+    from grid_trading_bot.core.domain.strategy_type import StrategyType
+    from grid_trading_bot.core.grid_management.grid_level import GridLevel
+    from grid_trading_bot.core.grid_management.grid_manager import GridManager
+    from grid_trading_bot.core.order_handling.balance_tracker import BalanceTracker
     from grid_trading_bot.core.order_handling.execution_strategy.order_execution_strategy_interface import (
         OrderExecutionStrategyInterface,
     )
-    from grid_trading_bot.core.bot_management.notification.notification_handler import NotificationHandler
-    from grid_trading_bot.core.order_handling.order_simulator import OrderSimulator
-    from grid_trading_bot.config.trading_mode import TradingMode
-    from grid_trading_bot.core.domain.strategy_type import StrategyType
-    from grid_trading_bot.config.config_manager import ConfigManager
-    from grid_trading_bot.core.risk_management.exposure_manager import ExposureManager
     from grid_trading_bot.core.order_handling.order import Order
+    from grid_trading_bot.core.order_handling.order_book import OrderBook
+    from grid_trading_bot.core.order_handling.order_simulator import OrderSimulator
+    from grid_trading_bot.core.risk_management.exposure_manager import ExposureManager
+    from grid_trading_bot.core.validation.order_validator import OrderValidator
+
 
 class OrderManager:
     def __init__(
         self,
-        grid_manager: "GridManager",
-        order_validator: "OrderValidator",
-        balance_tracker: "BalanceTracker",
-        order_book: "OrderBook",
-        event_bus: "EventBus",
-        order_execution_strategy: "OrderExecutionStrategyInterface",
-        notification_handler: "NotificationHandler",
-        order_simulator: "OrderSimulator",
-        trading_mode: "TradingMode",
+        grid_manager: GridManager,
+        order_validator: OrderValidator,
+        balance_tracker: BalanceTracker,
+        order_book: OrderBook,
+        event_bus: EventBus,
+        order_execution_strategy: OrderExecutionStrategyInterface,
+        notification_handler: NotificationHandler,
+        order_simulator: OrderSimulator,
+        trading_mode: TradingMode,
         trading_pair: str,
-        strategy_type: "StrategyType",
-        config_manager: "ConfigManager",
-        exposure_manager: "ExposureManager | None" = None,
+        strategy_type: StrategyType,
+        config_manager: ConfigManager,
+        exposure_manager: ExposureManager | None = None,
     ):
         self.logger = logging.getLogger(self.__class__.__name__)
         self.config_manager = config_manager
@@ -63,7 +66,7 @@ class OrderManager:
         self.exposure_manager = exposure_manager
         self.event_bus.subscribe(Events.ORDER_FILLED, self._on_order_filled)
         self.event_bus.subscribe(Events.ORDER_CANCELLED, self._on_order_cancelled)
-        
+
         self.indicator_calculator = IndicatorCalculator()
         self.latest_volatility_scalar: float = 1.0
 
@@ -76,7 +79,7 @@ class OrderManager:
         """
         # Calculate volatility scalar once for the batch
         volatility_scalar = await self._calculate_volatility_scalar(current_price)
-        
+
         await self._initialize_buy_orders(current_price, volatility_scalar)
         await self._initialize_sell_orders(current_price, volatility_scalar)
 
@@ -98,7 +101,7 @@ class OrderManager:
             # If strictly decoupling, we should inject exchange_service or data_provider into OrderManager
             # For now, let's try to access it via strategy or a known service if available
             exchange_service = getattr(self.order_execution_strategy, "exchange_service", None)
-            
+
             if not exchange_service:
                 self.logger.warning("Exchange service not available for fetching OHLCV. Using default scalar 1.0.")
                 return 1.0
@@ -107,25 +110,23 @@ class OrderManager:
             # Simple heuristic: period * 2 candles back
             # Since fetch_ohlcv api uses string dates, we might need a utility or just fetch 'recent' if supported
             # checking LiveExchangeService.fetch_ohlcv signature: (pair, timeframe, start_date, end_date)
-            
-            # For simplicity in this implementation step, let's assume we can fetch enough recent data
-            # Or better, let's use a simpler approach if date calculation is complex: fetch fixed number of candles if possible
-            # Standard CCXT/ExchangeService usually fetches recent candles if start_date is not strictly required or if we pass None
-            # Let's check LiveExchangeService.fetch_ohlcv implementation... it requires start_date.
-            
-            from datetime import datetime, timedelta, timezone
-            
+
+            # fetch_ohlcv takes string dates, so derive a lookback window big enough
+            # for the configured ATR period plus a buffer.
+
+            from datetime import datetime, timedelta
+
             # Map timeframe to minutes
             tf_map = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440}
             minutes = tf_map.get(timeframe, 60)
-            
+
             # detailed lookback
-            lookback_candles = period + 20 # buffer
+            lookback_candles = period + 20  # buffer
             lookback_delta = timedelta(minutes=minutes * lookback_candles)
-            
-            end_date_dt = datetime.now(timezone.utc)
+
+            end_date_dt = datetime.now(UTC)
             start_date_dt = end_date_dt - lookback_delta
-            
+
             start_date_str = start_date_dt.isoformat()
             end_date_str = end_date_dt.isoformat()
 
@@ -145,7 +146,7 @@ class OrderManager:
                     end_date_str,
                 )
 
-            if ohlcv_data is None or (hasattr(ohlcv_data, '__len__') and len(ohlcv_data) == 0):
+            if ohlcv_data is None or (hasattr(ohlcv_data, "__len__") and len(ohlcv_data) == 0):
                 self.logger.warning("No OHLCV data fetched. Using default scalar 1.0.")
                 return 1.0
 
@@ -153,14 +154,14 @@ class OrderManager:
             if isinstance(ohlcv_data, pd.DataFrame):
                 df = ohlcv_data
             else:
-                df = pd.DataFrame(ohlcv_data, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
+                df = pd.DataFrame(ohlcv_data, columns=["timestamp", "open", "high", "low", "close", "volume"])
 
             current_atr = self.indicator_calculator.calculate_atr(df, period=period)
-            
+
             if current_atr is None or current_atr <= 0:
                 self.logger.warning("Could not calculate ATR. Using default scalar 1.0.")
                 return 1.0
-                
+
             scalar = ref_atr / current_atr
             self.logger.info(f"Dynamic Sizing: Ref ATR={ref_atr}, Current ATR={current_atr:.2f} -> Scalar={scalar:.2f}")
             self.latest_volatility_scalar = scalar
@@ -198,18 +199,13 @@ class OrderManager:
                     # Calculate Stop Loss if enabled
                     stop_loss_price = None
                     sl_config = self.config_manager.config.get("risk_management", {}).get("stop_loss_per_order", {})
-                    self.logger.info(f"DEBUG: sl_config: {sl_config}")
                     if sl_config.get("enabled", False):
                         sl_value = sl_config.get("value", 0.0)
                         stop_loss_price = grid_level.price - sl_value
                         self.logger.info(f"Calculated SL for Buy Limit at {grid_level.price}: {stop_loss_price}")
 
                     order = await self.order_execution_strategy.execute_limit_order(
-                        OrderSide.BUY,
-                        self.trading_pair,
-                        adjusted_buy_order_quantity,
-                        price,
-                        stop_loss=stop_loss_price
+                        OrderSide.BUY, self.trading_pair, adjusted_buy_order_quantity, price, stop_loss=stop_loss_price
                     )
 
                     if order is None:
@@ -262,7 +258,7 @@ class OrderManager:
                         self.trading_pair,
                         adjusted_sell_order_quantity,
                         price,
-                        stop_loss=stop_loss_price
+                        stop_loss=stop_loss_price,
                     )
 
                     if order is None:
@@ -421,9 +417,7 @@ class OrderManager:
         if paired_buy_level:
             # Check exposure before placing paired order
             if self.exposure_manager and self.exposure_manager.should_pause_side(OrderSide.BUY):
-                self.logger.warning(
-                    f"Exposure limit reached — skipping paired BUY order at {paired_buy_level.price}."
-                )
+                self.logger.warning(f"Exposure limit reached — skipping paired BUY order at {paired_buy_level.price}.")
                 return
             await self._place_order(OrderSide.BUY, grid_level, paired_buy_level, order.filled)
         else:
@@ -578,7 +572,6 @@ class OrderManager:
                 order_details=f"Initial purchase done: {buy_order!s}",
             )
 
-
             if self.trading_mode == TradingMode.BACKTEST:
                 await self.order_simulator._simulate_fill(buy_order, buy_order.timestamp)
             else:
@@ -597,7 +590,6 @@ class OrderManager:
                 f"Failed to perform initial purchase at current_price: {current_price} - error: {e}",
                 exc_info=True,
             )
-            from grid_trading_bot.core.bot_management.notification.notification_content import NotificationType
             await self.notification_handler.async_send_notification(
                 NotificationType.ORDER_FAILED,
                 error_details=f"Error while performing initial purchase. {e}",

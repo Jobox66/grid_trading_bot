@@ -6,6 +6,7 @@ from grid_trading_bot.config.trading_mode import TradingMode
 from grid_trading_bot.core.bot_management.event_bus import EventBus
 from grid_trading_bot.core.bot_management.notification.notification_content import NotificationType
 from grid_trading_bot.core.domain.strategy_type import StrategyType
+from grid_trading_bot.core.order_handling.balance_tracker import BalanceTracker
 from grid_trading_bot.core.order_handling.exceptions import OrderExecutionFailedError
 from grid_trading_bot.core.order_handling.order import OrderSide, OrderType
 from grid_trading_bot.core.order_handling.order_manager import OrderManager
@@ -30,7 +31,7 @@ class TestOrderManager:
         config_manager.get_stop_loss_threshold.return_value = 0.0
         config_manager.get_stop_loss_type.return_value = "fixed"
         config_manager.is_stop_loss_enabled.return_value = False
-        
+
         manager = OrderManager(
             grid_manager=grid_manager,
             order_validator=order_validator,
@@ -378,8 +379,21 @@ class TestOrderManager:
         mock_exchange = Mock()
         mock_exchange.cancel_order = AsyncMock()
         order_execution_strategy.exchange_service = mock_exchange
-        balance_tracker.release_reserved_fiat = AsyncMock()
-        balance_tracker.release_reserved_crypto = AsyncMock()
+
+        # Use a real BalanceTracker so the test fails if release_reserved_* disappears
+        # from its API — mocking these previously hid a missing implementation.
+        real_tracker = BalanceTracker(
+            event_bus=Mock(subscribe=Mock()),
+            fee_calculator=Mock(),
+            trading_mode=TradingMode.BACKTEST,
+            base_currency="BTC",
+            quote_currency="USD",
+        )
+        await real_tracker.setup_balances(initial_balance=10000.0, initial_crypto_balance=0.0)
+        await real_tracker.reserve_funds_for_buy(5000.0)
+        assert real_tracker.reserved_fiat == 5000.0
+        assert real_tracker.balance == 5000.0
+        manager.balance_tracker = real_tracker
 
         mock_order = Mock(identifier="order-1", side=OrderSide.BUY, amount=0.1, price=50000.0)
         order_book.get_order.return_value = mock_order
@@ -387,5 +401,34 @@ class TestOrderManager:
         await manager.cancel_order("order-1")
 
         mock_exchange.cancel_order.assert_awaited_once_with("order-1", "BTC/USD")
-        balance_tracker.release_reserved_fiat.assert_awaited_once_with(5000.0)
+        assert real_tracker.reserved_fiat == 0.0
+        assert real_tracker.balance == 10000.0
         order_book.remove_order.assert_called_once_with("order-1")
+
+    @pytest.mark.asyncio
+    async def test_cancel_order_releases_reserved_crypto(self, setup_order_manager):
+        manager, _, _, _, order_book, _, order_execution_strategy, _ = setup_order_manager
+        mock_exchange = Mock()
+        mock_exchange.cancel_order = AsyncMock()
+        order_execution_strategy.exchange_service = mock_exchange
+
+        real_tracker = BalanceTracker(
+            event_bus=Mock(subscribe=Mock()),
+            fee_calculator=Mock(),
+            trading_mode=TradingMode.BACKTEST,
+            base_currency="BTC",
+            quote_currency="USD",
+        )
+        await real_tracker.setup_balances(initial_balance=0.0, initial_crypto_balance=1.0)
+        await real_tracker.reserve_funds_for_sell(0.4)
+        assert real_tracker.reserved_crypto == 0.4
+        manager.balance_tracker = real_tracker
+
+        mock_order = Mock(identifier="order-2", side=OrderSide.SELL, amount=0.4, price=50000.0)
+        order_book.get_order.return_value = mock_order
+
+        await manager.cancel_order("order-2")
+
+        assert real_tracker.reserved_crypto == 0.0
+        assert real_tracker.crypto_balance == 1.0
+        order_book.remove_order.assert_called_once_with("order-2")

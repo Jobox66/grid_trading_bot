@@ -39,10 +39,10 @@ class BotController:
         Listens for user commands and processes them.
         """
         self.logger.info("Command listener started. Type 'quit' to exit.")
-        
+
         if self.dashboard_enabled:
             # Print directly to stdout to ensure user sees this before dashboard takes over
-            print("Dashboard enabled. Starting up... (Press Ctrl+C to stop)")
+            print("Dashboard enabled. Starting up... (Press Ctrl+C to stop)")  # noqa: T201 - operator-facing CLI output
             while not self._stop_listening:
                 await asyncio.sleep(1)
             return

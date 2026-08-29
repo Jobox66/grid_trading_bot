@@ -35,7 +35,8 @@ class TestBacktestOrderExecutionStrategy:
         assert order.remaining == 0
         assert order.symbol == pair
         assert order.time_in_force == "GTC"
-        assert order.timestamp == 1680000000000
+        # Seconds, matching Order.format_last_trade_timestamp()'s unit="s"
+        assert order.timestamp == 1680000000
 
     @patch("time.time", return_value=1680000000)
     async def test_execute_limit_order(self, mock_time, setup_strategy):

@@ -1,7 +1,9 @@
 repos:
   # Ruff for linting and formatting
+  # Keep this rev in lockstep with the pinned ruff in pyproject.toml [dev].
+  # A mismatch makes hooks reject rule selectors the project config legitimately uses.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.8.4
+    rev: v0.16.5
     hooks:
       - id: ruff
         name: ruff (linting)

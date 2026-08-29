@@ -266,9 +266,78 @@ class ConfigValidator:
 
         # 5. Trend filter
         trend_filter = config.get("trend_filter") or grid_strategy.get("trend_filter")
-        if trend_filter is not None:
-            if not isinstance(trend_filter.get("enabled"), bool):
-                self.logger.error("trend_filter.enabled must be a boolean.")
-                invalid_fields.append("trend_filter.enabled")
+        if trend_filter is not None and not isinstance(trend_filter.get("enabled"), bool):
+            self.logger.error("trend_filter.enabled must be a boolean.")
+            invalid_fields.append("trend_filter.enabled")
+
+        # 6. Trailing SL/TP — a misconfigured trail silently disables the protection
+        # the user believes is active, so validate it up front rather than at trigger time.
+        risk_management = config.get("risk_management", {})
+        for section_name in ("take_profit", "stop_loss"):
+            invalid_fields += self._validate_trailing_section(
+                risk_management.get(section_name, {}),
+                f"risk_management.{section_name}",
+            )
+
+        return invalid_fields
+
+    def _validate_trailing_section(self, section: dict, path: str) -> list:
+        """
+        Validates the trailing block of a take_profit / stop_loss section.
+
+        A trailing configuration that is enabled but carries no usable distance or
+        percent can never fire — that must be a startup error, not a silent no-op.
+        """
+        invalid_fields = []
+
+        if not isinstance(section, dict):
+            return invalid_fields
+
+        trailing = section.get("trailing")
+
+        # Flat layout: {"type": "trailing", "trail_distance": ..., "trail_percent": ...}
+        if trailing is None:
+            if section.get("type") == "trailing" and not (
+                section.get("trail_distance") or section.get("trail_percent")
+            ):
+                self.logger.error(
+                    f"{path}.type is 'trailing' but neither 'trail_distance' nor 'trail_percent' is set; "
+                    f"the trailing stop could never trigger.",
+                )
+                invalid_fields.append(f"{path}.trail_distance")
+            return invalid_fields
+
+        # Nested layout: {"trailing": {"enabled": ..., "type": ..., "distance": ..., "percent": ...}}
+        if not isinstance(trailing, dict):
+            self.logger.error(f"{path}.trailing must be an object.")
+            invalid_fields.append(f"{path}.trailing")
+            return invalid_fields
+
+        if not isinstance(trailing.get("enabled"), bool):
+            self.logger.error(f"{path}.trailing.enabled must be a boolean.")
+            invalid_fields.append(f"{path}.trailing.enabled")
+
+        trail_type = trailing.get("type")
+        valid_trail_types = ["percent", "absolute"]
+        if trail_type is not None and trail_type not in valid_trail_types:
+            self.logger.error(
+                f"Invalid {path}.trailing.type: {trail_type}. Must be one of {valid_trail_types}.",
+            )
+            invalid_fields.append(f"{path}.trailing.type")
+
+        for key in ("distance", "percent"):
+            value = trailing.get(key)
+            if value is not None and (not isinstance(value, int | float) or value < 0):
+                self.logger.error(f"{path}.trailing.{key} must be a non-negative number.")
+                invalid_fields.append(f"{path}.trailing.{key}")
+
+        if trailing.get("enabled") is True:
+            required_key = "percent" if trail_type == "percent" else "distance"
+            if not trailing.get(required_key):
+                self.logger.error(
+                    f"{path}.trailing is enabled with type '{trail_type}' but "
+                    f"'{required_key}' is missing or zero; the trailing stop could never trigger.",
+                )
+                invalid_fields.append(f"{path}.trailing.{required_key}")
 
         return invalid_fields

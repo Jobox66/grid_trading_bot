@@ -225,9 +225,7 @@ class TestLiveExchangeService:
     @patch("grid_trading_bot.core.services.live_exchange_service.ccxtpro")
     def test_fetch_ohlcv_ccxt(self, mock_ccxtpro, mock_getattr, setup_env_vars, config_manager):
         mock_exchange_instance = Mock()
-        mock_exchange_instance.fetch_ohlcv.return_value = [
-            [1700000000000, 50000.0, 50100.0, 49900.0, 50050.0, 100.0]
-        ]
+        mock_exchange_instance.fetch_ohlcv.return_value = [[1700000000000, 50000.0, 50100.0, 49900.0, 50050.0, 100.0]]
         mock_ccxtpro.binance.return_value = mock_exchange_instance
         mock_getattr.return_value = mock_ccxtpro.binance
 

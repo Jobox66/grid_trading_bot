@@ -54,7 +54,7 @@ class TradingPerformanceAnalyzer:
         roi = (final_balance - initial_balance) / initial_balance * 100
         return round(roi, 2)
 
-    def _calculate_trading_gains(self) -> str:
+    def _calculate_trading_gains(self, final_price: float | None = None) -> str:
         """
         Calculates the total trading gains from completed buy and sell orders.
 
@@ -66,6 +66,8 @@ class TradingPerformanceAnalyzer:
         """
         total_buy_cost = 0.0
         total_sell_revenue = 0.0
+        total_bought_qty = 0.0
+        total_sold_qty = 0.0
         closed_buy_orders = [order for order in self.order_book.get_all_buy_orders() if order.is_filled()]
         closed_sell_orders = [order for order in self.order_book.get_all_sell_orders() if order.is_filled()]
 
@@ -73,13 +75,25 @@ class TradingPerformanceAnalyzer:
             trade_value = buy_order.amount * buy_order.price
             buy_fee = buy_order.fee.get("cost", 0.0) if buy_order.fee else 0.0
             total_buy_cost += trade_value + buy_fee
+            total_bought_qty += buy_order.amount
 
         for sell_order in closed_sell_orders:
             trade_value = sell_order.amount * sell_order.price
             sell_fee = sell_order.fee.get("cost", 0.0) if sell_order.fee else 0.0
             total_sell_revenue += trade_value - sell_fee
+            total_sold_qty += sell_order.amount
 
-        return "N/A" if total_sell_revenue == 0 else f"{total_sell_revenue - total_buy_cost:.2f}"
+        if total_sell_revenue == 0:
+            return "N/A"
+
+        # Cash flow alone is misleading whenever the grid ends holding inventory: the
+        # unsold quantity was paid for but never sold back, so a profitable run still
+        # shows a large negative number. Value the leftover position at the final price
+        # so this reports realised + unrealised gains on traded volume.
+        unsold_qty = total_bought_qty - total_sold_qty
+        inventory_value = unsold_qty * final_price if final_price else 0.0
+
+        return f"{total_sell_revenue + inventory_value - total_buy_cost:.2f}"
 
     def _calculate_drawdown(self, data: pd.DataFrame) -> float:
         peak = data["account_value"].expanding(min_periods=1).max()
@@ -244,7 +258,7 @@ class TradingPerformanceAnalyzer:
         final_crypto_value = final_crypto_balance * final_crypto_price
         final_balance = final_fiat_balance + final_crypto_value
         roi = self._calculate_roi(initial_balance, final_balance)
-        grid_trading_gains = self._calculate_trading_gains()
+        grid_trading_gains = self._calculate_trading_gains(final_crypto_price)
         max_drawdown = self._calculate_drawdown(data)
         max_runup = self._calculate_runup(data)
         time_in_profit, time_in_loss = self._calculate_time_in_profit_loss(initial_balance, data)
